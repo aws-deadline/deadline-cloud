@@ -24,6 +24,7 @@ from datetime import datetime
 from botocore.client import BaseClient
 
 from .. import api
+from ._queue_settings import _job_attachment_settings_from_queue
 from ..exceptions import (
     DeadlineOperationError,
     CreateJobWaiterCanceled,
@@ -63,7 +64,6 @@ from ...job_attachments.models import (
     JobAttachmentsFileSystem,
     AssetRootManifest,
     AssetUploadGroup,
-    JobAttachmentS3Settings,
     StorageProfile,
     FileSystemLocationType,
 )
@@ -1165,7 +1165,7 @@ def create_job_from_job_bundle(
         asset_manager = S3AssetManager(
             farm_id=farm_id,
             queue_id=queue_id,
-            job_attachment_settings=JobAttachmentS3Settings(**queue["jobAttachmentSettings"]),
+            job_attachment_settings=_job_attachment_settings_from_queue(queue),
             session=queue_role_session,
             s3_max_pool_connections=s3_max_pool_connections,
             small_file_threshold_multiplier=small_file_threshold_multiplier,

@@ -20,6 +20,7 @@ import click
 
 from deadline.client.api._submit_job_bundle import hashing_telemetry_callback
 from deadline.client import api
+from deadline.client.api._queue_settings import _job_attachment_settings_from_queue
 from deadline.client.api._session import (
     _get_queue_user_boto3_session,
     _resolve_region,
@@ -346,7 +347,7 @@ def manifest_download(
         queueId=queue_id,
     )
     # Queue's Job Attachment settings.
-    queue_s3_settings = JobAttachmentS3Settings(**queue["jobAttachmentSettings"])
+    queue_s3_settings = _job_attachment_settings_from_queue(queue)
 
     # assume queue role - session permissions, scoped to the same farm region as above.
     queue_role_session: boto3.Session = _get_queue_user_boto3_session(
@@ -440,9 +441,7 @@ def manifest_upload(
             farmId=farm_id,
             queueId=queue_id,
         )
-        queue_ja_settings: JobAttachmentS3Settings = JobAttachmentS3Settings(
-            **queue["jobAttachmentSettings"]
-        )
+        queue_ja_settings: JobAttachmentS3Settings = _job_attachment_settings_from_queue(queue)
         bucket_name = queue_ja_settings.s3BucketName
         cas_path = queue_ja_settings.rootPrefix
 
