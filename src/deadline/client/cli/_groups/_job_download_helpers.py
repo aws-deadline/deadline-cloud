@@ -22,6 +22,7 @@ import click
 from botocore.client import BaseClient  # type: ignore[import]
 
 from ... import api
+from ...api._queue_settings import _job_attachment_settings_from_queue
 from ...api._session import _modified_logging_level
 from ...config import config_file
 from ....job_attachments._path_mapping import (
@@ -30,7 +31,6 @@ from ....job_attachments._path_mapping import (
 from ....job_attachments.download import download_files_from_manifests
 from ....job_attachments.models import (
     FileConflictResolution,
-    JobAttachmentS3Settings,
     PathMappingRule,
     StorageProfile,
     StorageProfileOperatingSystemFamily,
@@ -270,7 +270,7 @@ def _download_mapped_manifests(
     if file_conflict_resolution is None:
         return None
 
-    s3_settings = JobAttachmentS3Settings(**queue["jobAttachmentSettings"])
+    s3_settings = _job_attachment_settings_from_queue(queue)
     sigint_handler = SigIntHandler()
 
     with _modified_logging_level(logging.getLogger("urllib3"), logging.ERROR):
