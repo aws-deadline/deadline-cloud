@@ -3,7 +3,8 @@ from __future__ import annotations
 
 __all__ = ["CategorizedJobIds", "_incremental_output_download"]
 
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
+from enum import Enum
 from datetime import datetime, timedelta, timezone
 import difflib
 import errno
@@ -20,6 +21,7 @@ import textwrap
 import concurrent.futures
 
 from .. import api
+from ..exceptions import DeadlineOperationError
 import boto3
 from botocore.client import BaseClient  # type: ignore[import]
 from botocore.exceptions import ClientError  # type: ignore[import]
@@ -39,8 +41,8 @@ from ...job_attachments._incremental_downloads.incremental_download_state import
 from ...job_attachments._incremental_downloads._manifest_s3_downloads import (
     _add_output_manifests_from_s3,
     _download_all_manifests_with_absolute_paths,
-    _get_manifests_to_download,
     _download_manifest_paths,
+    _SkippedManifest,
 )
 from ...job_attachments.exceptions import (
     AssetSyncCancelledError,
@@ -52,7 +54,6 @@ from ...job_attachments._path_mapping import (
     _PathMappingRuleApplier,
 )
 from ...job_attachments.asset_manifests import (
-    BaseAssetManifest,
     BaseManifestPath,
 )
 from ...job_attachments.asset_manifests import (
@@ -67,6 +68,7 @@ from ...job_attachments.progress_tracker import (
     ProgressReportMetadata,
 )
 from ._common import _cli_object_repr, sigint_handler
+from ._groups._batch_get import batch_get
 from ._sync_output_format import (
     _ENTRY_DETAIL_INDENT,
     _SyncOutputFormatter,
@@ -152,6 +154,24 @@ def _classify_error(e: BaseException) -> str:
 # Paths that carry no step-/task- segment are collected under a synthetic "" job id, which
 # has neither a display name nor an id worth printing.
 _UNATTRIBUTED_LABEL = "(unattributed paths)"
+
+
+def _missing_manifest_reasons(skipped_manifests: list[_SkippedManifest]) -> dict[str, str]:
+    """Maps each job with a skipped output manifest to the reason, for its warning and status.
+
+    Job attachments only skips manifests that return 404 or 403 and raises any other error. A 403
+    can also mean a missing key (S3 returns 403 when the caller can't list the bucket), so it is
+    reported as "not found or access denied". A 404 for any of the job's manifests wins.
+    """
+    reasons: dict[str, str] = {}
+    for skipped in skipped_manifests:
+        if skipped.status_code == 404:
+            reasons[skipped.job_id] = "an output manifest was not found"
+        elif skipped.status_code == 403:
+            reasons.setdefault(
+                skipped.job_id, "an output manifest was not found or access to it was denied"
+            )
+    return reasons
 
 
 def _job_label(
@@ -700,7 +720,7 @@ def _retrieve_session_actions_for_session(
     job_id: str,
     output_session: dict[str, Any],
     output_farm_failed_task_ids: Optional[set[str]] = None,
-    output_succeeded_task_ids: Optional[set[str]] = None,
+    output_succeeded_action_task_ids: Optional[set[str]] = None,
 ):
     """
     Args:
@@ -714,9 +734,10 @@ def _retrieve_session_actions_for_session(
         output_session: The session to populate with a sessionActions field.
         output_farm_failed_task_ids: Optional set populated with task IDs of taskRun actions that
             FAILED on the farm. These produce no output to download and are recorded separately.
-        output_succeeded_task_ids: Optional set populated with task IDs of taskRun actions that
-            SUCCEEDED on the farm. Used to clear stale farm_failed entries for tasks that later
-            succeeded.
+        output_succeeded_action_task_ids: Optional set populated with task IDs of taskRun
+            actions that SUCCEEDED. The task itself may still be running or may have failed
+            since, so the caller checks the task before using this to clear stale farm_failed
+            entries.
     """
     session_actions_paginator = deadline_client.get_paginator("list_session_actions")
 
@@ -735,10 +756,10 @@ def _retrieve_session_actions_for_session(
             if status == "SUCCEEDED":
                 # Succeeded taskRun — has output to download.
                 session_action_list.append(session_action)
-                if output_succeeded_task_ids is not None:
+                if output_succeeded_action_task_ids is not None:
                     task_id = definition["taskRun"].get("taskId")
                     if task_id:
-                        output_succeeded_task_ids.add(task_id)
+                        output_succeeded_action_task_ids.add(task_id)
             elif status == "FAILED" and output_farm_failed_task_ids is not None:
                 # Failed on the farm — produced no output. Record the task id separately so the
                 # status file can show a stable "farm_failed" entry; never add it to
@@ -768,6 +789,183 @@ def _retrieve_session_actions_for_session(
             output_session["sessionActions"] = session_action_list
 
 
+_TASK_RUN_STATUSES_FINISHED_WITHOUT_OUTPUT = frozenset(
+    {"FAILED", "CANCELED", "SUSPENDED", "NOT_COMPATIBLE"}
+)
+
+
+class _SessionActionDecision(Enum):
+    """What to do with a taskRun session action, given its task's run status."""
+
+    DOWNLOAD = "download"
+    SKIP = "skip"
+    HOLD = "hold"
+
+
+def _decide_session_action(run_status: Optional[str]) -> _SessionActionDecision:
+    """Decides what to do with a taskRun session action from its task's run status: DOWNLOAD
+    when the task succeeded, SKIP when it finished without succeeding, and HOLD when it has not
+    finished or its status is unknown.
+    """
+    if run_status == "SUCCEEDED":
+        return _SessionActionDecision.DOWNLOAD
+    if run_status in _TASK_RUN_STATUSES_FINISHED_WITHOUT_OUTPUT:
+        return _SessionActionDecision.SKIP
+    return _SessionActionDecision.HOLD
+
+
+@dataclass
+class _TaskRunHolds:
+    """What _hold_sessions_with_unfinished_tasks removed from job_sessions."""
+
+    held_session_count: int = 0
+    # job_id -> earliest endedAt among the job's held sessions
+    held_session_ended_timestamps: dict[str, datetime] = field(default_factory=dict)
+    # Jobs with a task whose run status could not be read. Nothing forces such a job to be
+    # looked at again, so the caller retries it like a failed download.
+    unreadable_status_job_ids: set[str] = field(default_factory=set)
+    # job_id -> task IDs not known to have SUCCEEDED
+    not_succeeded_task_ids: dict[str, set[str]] = field(default_factory=dict)
+    # job_id -> task IDs that FAILED after a taskRun action of theirs SUCCEEDED, for example
+    # when their outputs never reached the queue's bucket. Reported like a farm failure.
+    failed_task_ids: dict[str, set[str]] = field(default_factory=dict)
+
+
+def _hold_sessions_with_unfinished_tasks(
+    deadline_client: BaseClient,
+    farm_id: str,
+    queue_id: str,
+    job_sessions: dict[str, list],
+) -> _TaskRunHolds:
+    """Holds back each session's taskRun actions from the first one whose task has not
+    finished, since a session action can succeed before its task does. The checkpoint stores
+    one completed index per session, so a session is handled up to its first held action and
+    that action and the ones after it are listed again next run. Actions whose task finished
+    without succeeding are dropped, and so are earlier attempts of a task that succeeded,
+    whose output the latest attempt replaces and which may never have been uploaded. Actions
+    that name no task can't be checked and are downloaded as before.
+
+    Each session that is kept gets a "completedSessionActionIndex": the index of its last
+    action before the first held one, counting dropped actions, so the checkpoint moves past
+    them and they aren't checked again.
+    """
+    result = _TaskRunHolds()
+    task_refs = {
+        (job_id, task_run["stepId"], task_run["taskId"])
+        for job_id, session_list in job_sessions.items()
+        for session in session_list
+        for session_action in session.get("sessionActions", [])
+        if (task_run := session_action["definition"]["taskRun"]).get("taskId")
+    }
+    if not task_refs:
+        return result
+
+    def missing_permission(service_message: str) -> DeadlineOperationError:
+        # The CLI prints only this message, so keep the service's reason (for example an
+        # explicit deny) alongside the hint.
+        return DeadlineOperationError(
+            "sync-output needs the deadline:GetTask permission to check that tasks have"
+            " finished before downloading their output. Add it to the credentials used for"
+            f" this queue and run again.\n{service_message}"
+        )
+
+    # Tasks that come back with an error are absent here, so they hold their session.
+    try:
+        tasks, task_errors = batch_get(
+            deadline=deadline_client,
+            operation="batch_get_task",
+            identifiers=[
+                {
+                    "farmId": farm_id,
+                    "queueId": queue_id,
+                    "jobId": job_id,
+                    "stepId": step_id,
+                    "taskId": task_id,
+                }
+                for job_id, step_id, task_id in sorted(task_refs)
+            ],
+            key_fn=lambda item: (item["jobId"], item["taskId"]),
+            items_field="tasks",
+            id_fields=("farmId", "queueId", "jobId", "stepId", "taskId"),
+        )
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") == "AccessDeniedException":
+            raise missing_permission(str(e)) from e
+        raise
+
+    # Retrying wouldn't help without the permission, and every job would hit the retry cap.
+    denied = next((e for e in task_errors if e.get("code") == "AccessDeniedException"), None)
+    if denied is not None:
+        raise missing_permission(f"BatchGetTask: {denied.get('message', '')}")
+
+    for job_id, _, task_id in task_refs:
+        task = tasks.get((job_id, task_id))
+        if task is None or task.get("runStatus") != "SUCCEEDED":
+            result.not_succeeded_task_ids.setdefault(job_id, set()).add(task_id)
+
+    for job_id in list(job_sessions):
+        kept_sessions = []
+        for session in job_sessions[job_id]:
+            session_actions = sorted(
+                session.get("sessionActions", []), key=lambda action: action["sessionActionIndex"]
+            )
+            decisions: list[_SessionActionDecision] = []
+            for session_action in session_actions:
+                task_id = session_action["definition"]["taskRun"].get("taskId")
+                if not task_id:
+                    decision = _SessionActionDecision.DOWNLOAD
+                elif (job_id, task_id) not in tasks:
+                    result.unreadable_status_job_ids.add(job_id)
+                    decision = _SessionActionDecision.HOLD
+                else:
+                    task = tasks[(job_id, task_id)]
+                    decision = _decide_session_action(task.get("runStatus"))
+                    latest = task.get("latestSessionActionId")
+                    if (
+                        decision == _SessionActionDecision.DOWNLOAD
+                        and latest
+                        and session_action["sessionActionId"] != latest
+                    ):
+                        decision = _SessionActionDecision.SKIP
+                if decision == _SessionActionDecision.HOLD:
+                    break
+                decisions.append(decision)
+
+            # Only the actions before the first held one are handled this run.
+            handled = session_actions[: len(decisions)]
+            if len(handled) < len(session_actions):
+                result.held_session_count += 1
+                if "endedAt" in session:
+                    held = result.held_session_ended_timestamps
+                    held[job_id] = min(held.get(job_id, session["endedAt"]), session["endedAt"])
+            if not handled:
+                continue
+
+            for session_action in handled:
+                task_id = session_action["definition"]["taskRun"].get("taskId")
+                task = tasks.get((job_id, task_id)) if task_id else None
+                if task is not None and task.get("runStatus") == "FAILED":
+                    result.failed_task_ids.setdefault(job_id, set()).add(task_id)
+
+            session["completedSessionActionIndex"] = handled[-1]["sessionActionIndex"]
+            downloads = [
+                session_action
+                for session_action, decision in zip(handled, decisions)
+                if decision == _SessionActionDecision.DOWNLOAD
+            ]
+            if downloads:
+                session["sessionActions"] = downloads
+            else:
+                session.pop("sessionActions", None)
+            kept_sessions.append(session)
+        if kept_sessions:
+            job_sessions[job_id] = kept_sessions
+        else:
+            del job_sessions[job_id]
+
+    return result
+
+
 def _get_job_sessions(
     boto3_session: boto3.Session,
     boto3_session_for_s3: boto3.Session,
@@ -779,15 +977,17 @@ def _get_job_sessions(
     download_candidate_jobs: dict[str, dict[str, Any]],
     print_function_callback: Callable[[Any], None] = lambda msg: None,
     region: Optional[str] = None,
-) -> tuple[dict[str, list], dict[str, set[str]], dict[str, set[str]]]:
+) -> tuple[dict[str, list], dict[str, set[str]], dict[str, set[str]], _TaskRunHolds]:
     """
     This function gets all the job sessions and session actions from the completed, added, and updated jobs.
     It uses the checkpoint's session_completed_indexes to filter out older session actions that are already downloaded.
+    Sessions with a task that has not finished are left out; see _hold_sessions_with_unfinished_tasks.
 
-    Returns a tuple of (job_sessions, farm_failed_task_ids, succeeded_task_ids), where
+    Returns a tuple of (job_sessions, farm_failed_task_ids, succeeded_task_ids, holds), where
     farm_failed_task_ids maps job_id -> set of task IDs that FAILED on the farm (produced no
-    output to download), and succeeded_task_ids maps job_id -> set of task IDs that SUCCEEDED
-    (used to clear stale farm_failed entries written by a prior run).
+    output to download), succeeded_task_ids maps job_id -> set of task IDs that SUCCEEDED
+    (used to clear stale farm_failed entries written by a prior run), and holds describes the
+    sessions left out because a task had not finished.
 
     Args:
         boto3_session: The boto3.Session for accessing AWS.
@@ -904,7 +1104,10 @@ def _get_job_sessions(
         # Collect farm-failed task IDs per job across threads. Each worker collects into a
         # local set, then merges under a lock — dict/set mutation across threads needs it.
         farm_failed_task_ids: dict[str, set[str]] = {}
-        succeeded_task_ids: dict[str, set[str]] = {}
+        # Tasks with a SUCCEEDED taskRun action, including actions downloaded on earlier runs.
+        # The task itself may still be running or may have failed since; succeeded_task_ids
+        # below is the checked version.
+        succeeded_action_task_ids: dict[str, set[str]] = {}
         farm_failed_lock = threading.Lock()
 
         def _retrieve_and_collect(job_id: str, session: dict[str, Any]) -> None:
@@ -925,7 +1128,7 @@ def _get_job_sessions(
                     if local_failed:
                         farm_failed_task_ids.setdefault(job_id, set()).update(local_failed)
                     if local_succeeded:
-                        succeeded_task_ids.setdefault(job_id, set()).update(local_succeeded)
+                        succeeded_action_task_ids.setdefault(job_id, set()).update(local_succeeded)
 
         for job_id, session_list in job_sessions.items():
             for session in session_list:
@@ -934,7 +1137,31 @@ def _get_job_sessions(
         for future in concurrent.futures.as_completed(futures):
             future.result()
 
+    holds = _hold_sessions_with_unfinished_tasks(deadline, farm_id, queue["queueId"], job_sessions)
+    # A SUCCEEDED session action does not mean its task succeeded, so only tasks that also
+    # succeeded may clear a farm_failed entry.
+    succeeded_task_ids: dict[str, set[str]] = {}
+    for job_id, task_ids in succeeded_action_task_ids.items():
+        checked = task_ids - holds.not_succeeded_task_ids.get(job_id, set())
+        if checked:
+            succeeded_task_ids[job_id] = checked
+
     retrieval_duration = datetime.now(tz=timezone.utc) - start_time
+    if holds.held_session_count:
+        fmt.line(
+            f"{_plural(holds.held_session_count, 'session')} held until their tasks finish",
+        )
+    for job_id, task_ids in sorted(holds.failed_task_ids.items()):
+        farm_failed_task_ids.setdefault(job_id, set()).update(task_ids)
+        fmt.warning(
+            f"{_job_label(job_id, download_candidate_jobs)}: skipped the output of"
+            f" {_plural(len(task_ids), 'task')} that ended FAILED"
+        )
+    for job_id in sorted(holds.unreadable_status_job_ids):
+        fmt.warning(
+            f"{_job_label(job_id, download_candidate_jobs)}: could not read the status of"
+            " some tasks, will retry the job next run"
+        )
 
     start_time = datetime.now(tz=timezone.utc)
 
@@ -975,7 +1202,7 @@ def _get_job_sessions(
             if not farm_failed_task_ids[job_id]:
                 del farm_failed_task_ids[job_id]
 
-    return job_sessions, farm_failed_task_ids, succeeded_task_ids
+    return job_sessions, farm_failed_task_ids, succeeded_task_ids, holds
 
 
 def _get_storage_profiles(
@@ -1173,6 +1400,7 @@ def _update_checkpoint_jobs_list(
     download_candidate_jobs: dict[str, dict[str, Any]],
     categorized_job_ids: CategorizedJobIds,
     job_sessions: dict[str, list],
+    held_session_ended_timestamps: Optional[dict[str, datetime]] = None,
 ):
     """
     Update the jobs list in the checkpoint object.
@@ -1184,6 +1412,9 @@ def _update_checkpoint_jobs_list(
         categorized_job_ids: The categorized job ids as returned by _categorize_jobs_in_checkpoint().
         job_sessions: Contains each job's sessions and session actions, structured as job_sessions[job_id][session_index]["sessionActions"][session_action_index].
                       See the function _get_job_sessions for more details.
+        held_session_ended_timestamps: {job_id: earliest endedAt of its held sessions}. A job's
+            saved session_ended_timestamp is kept at or below it so the next run lists those
+            sessions again.
     """
     updated_jobs: list[IncrementalDownloadJob] = []
 
@@ -1209,6 +1440,10 @@ def _update_checkpoint_jobs_list(
                         max_session_ended_timestamp, session["endedAt"]
                     )
         job_session_ended_timestamps[job_id] = max_session_ended_timestamp
+    for job_id, held_ended_timestamp in (held_session_ended_timestamps or {}).items():
+        saved_timestamp = job_session_ended_timestamps.get(job_id)
+        if saved_timestamp is not None and saved_timestamp > held_ended_timestamp:
+            job_session_ended_timestamps[job_id] = held_ended_timestamp
 
     # Produce the session_completed_indexes for all the job ids. Start
     # with the values from the previous checkpoint, then overwrite
@@ -1219,9 +1454,15 @@ def _update_checkpoint_jobs_list(
     for job_id, session_list in job_sessions.items():
         for session in session_list:
             session_actions = session.get("sessionActions", [])
-            if session_actions:
-                job_session_completed_indexes.setdefault(job_id, {})[session["sessionId"]] = max(
+            # Set when tasks were checked: it also counts actions that were not downloaded.
+            completed_index = session.get("completedSessionActionIndex")
+            if completed_index is None and session_actions:
+                completed_index = max(
                     session_action["sessionActionIndex"] for session_action in session_actions
+                )
+            if completed_index is not None:
+                job_session_completed_indexes.setdefault(job_id, {})[session["sessionId"]] = (
+                    completed_index
                 )
 
     # These categories keep the download_candidate_jobs job as is.
@@ -1459,7 +1700,12 @@ def _incremental_output_download(
 
     # All the completed, added, and updated jobs might have downloads available. Retrieve the sessions for these jobs.
     start_t = time.perf_counter_ns()
-    job_sessions, farm_failed_task_ids, succeeded_task_ids = _get_job_sessions(
+    (
+        job_sessions,
+        farm_failed_task_ids,
+        succeeded_task_ids,
+        holds,
+    ) = _get_job_sessions(
         boto3_session,
         boto3_session_for_s3,
         farm_id,
@@ -1492,7 +1738,11 @@ def _incremental_output_download(
     # Use the information collected so far to update the jobs list in checkpoint
     start_t = time.perf_counter_ns()
     _update_checkpoint_jobs_list(
-        checkpoint, download_candidate_jobs, categorized_job_ids, job_sessions
+        checkpoint,
+        download_candidate_jobs,
+        categorized_job_ids,
+        job_sessions,
+        holds.held_session_ended_timestamps,
     )
     durations._update_checkpoint_jobs_list = time.perf_counter_ns() - start_t
 
@@ -1501,22 +1751,29 @@ def _incremental_output_download(
     unmapped_paths: dict[str, list[str]] = {}
     # The callback is suppressed because this helper's only output is a thread count and a
     # raw timedelta; the equivalent step line is emitted below in this command's own format.
-    downloaded_manifests: list[tuple[datetime, BaseAssetManifest]] = (
-        _download_all_manifests_with_absolute_paths(
-            queue,
-            download_candidate_jobs,
-            job_sessions,
-            path_mapping_rule_appliers,
-            unmapped_paths,
-            boto3_session_for_s3,
-            lambda msg: None,
-        )
+    # Manifests S3 reports as not found or forbidden are skipped; their jobs are retried like
+    # failed downloads, so one bad manifest doesn't fail the run.
+    downloaded_manifests, skipped_manifests = _download_all_manifests_with_absolute_paths(
+        queue,
+        download_candidate_jobs,
+        job_sessions,
+        path_mapping_rule_appliers,
+        unmapped_paths,
+        boto3_session_for_s3,
+        lambda msg: None,
+        skip_missing_manifests=True,
     )
     durations._download_all_manifests_with_absolute_paths = time.perf_counter_ns() - start_t
     if downloaded_manifests:
         fmt.line(
             _plural(len(downloaded_manifests), "asset manifest"),
             durations._download_all_manifests_with_absolute_paths / 1_000_000_000,
+        )
+    # job_id -> why its output manifest couldn't be downloaded
+    missing_manifest_reasons = _missing_manifest_reasons(skipped_manifests)
+    for job_id, reason in sorted(missing_manifest_reasons.items()):
+        fmt.warning(
+            f"{_job_label(job_id, download_candidate_jobs)}: {reason}, will retry the job next run"
         )
 
     # Print warning messages about all the output paths that will not be downloaded due to lack of path mapping.
@@ -1546,27 +1803,7 @@ def _incremental_output_download(
             for summary_line in paths_summary.splitlines():
                 fmt.entry_detail(summary_line)
 
-    # Build per-job file mapping by correlating downloaded manifests with their job IDs.
-    manifests_to_download = _get_manifests_to_download(
-        queue["jobAttachmentSettings"]["rootPrefix"],
-        download_candidate_jobs,
-        job_sessions,
-        path_mapping_rule_appliers,
-    )
-    # Correlate manifests_to_download with downloaded_manifests by position to attribute each
-    # downloaded manifest to its job (and task). Both lists come from _get_manifests_to_download
-    # with identical inputs, so their lengths match in practice. If they ever diverge we skip only
-    # the per-job/per-task attribution — the downloads still proceed via the fallback bucket below,
-    # so a mismatch degrades reporting but never causes a silent zero-download run. (Downloads are
-    # decoupled from attribution: what gets downloaded comes from downloaded_manifests either way;
-    # attribution is best-effort layered on top.)
-    skip_attribution = len(manifests_to_download) != len(downloaded_manifests)
-    if skip_attribution:
-        fmt.warning(
-            f"manifest list length mismatch ({len(manifests_to_download)} vs "
-            f"{len(downloaded_manifests)}), so per-job and per-task tracking is skipped this run"
-        )
-        fmt.detail("all files are still downloaded")
+    # Build per-job and per-task file mappings from the downloaded manifests.
     job_manifest_paths: dict[str, list[BaseManifestPath]] = {}
     # job_id -> task_id -> [files]: used for per-task download tracking
     job_task_manifest_paths: dict[str, dict[str, list[BaseManifestPath]]] = {}
@@ -1575,60 +1812,32 @@ def _incremental_output_download(
     # can still report its filesystem-derived status in the deduped-job block below. Built as
     # dict keys (an ordered set) to dedup a file that reappears across manifests via task retry.
     task_file_paths: dict[str, dict[str, dict[str, None]]] = {}
-    if not skip_attribution:
-        # Visit manifests oldest-to-newest by their S3 LastModified timestamp so the last write of
-        # any shared path wins. downloaded_manifests is filled positionally (correlated to
-        # manifests_to_download by index) and is NOT pre-sorted, so derive the order here.
-        records = sorted(
-            (
-                (
-                    downloaded_manifests[i][0],
-                    manifests_to_download[i][1],  # job_id
-                    manifests_to_download[i][3],  # manifest_s3_key
-                    downloaded_manifests[i][1],  # manifest
-                )
-                for i in range(len(manifests_to_download))
-                if downloaded_manifests[i] is not None
-            ),
-            key=lambda record: record[0],
-        )
-        # normcased destination path -> the (job, task) that wrote it last. Overwriting the key IS
-        # the dedup rule: exactly one job and one task owns each path, so a path emitted by several
-        # manifests — a task retry, a requeue under a new task, or two jobs sharing an output path —
-        # is downloaded once and counted once. Without this, parallel threads could write the same
-        # path simultaneously and corrupt it under OVERWRITE. Because we iterate oldest-to-newest,
-        # the surviving owner is the newest writer. Content correctness is unaffected: jobs sharing
-        # a path render the same bytes, so only the job_id credited in the status file differs, and
-        # a job that loses a path still reports accurate status via the filesystem check below.
-        path_owner: dict[str, tuple[str, Optional[str], BaseManifestPath]] = {}
-        for _, job_id, manifest_s3_key, manifest in records:
-            task_id = _extract_task_id_from_s3_key(manifest_s3_key)
-            for manifest_path in manifest.paths:
-                path_owner[os.path.normcase(manifest_path.path)] = (job_id, task_id, manifest_path)
-                if task_id:
-                    task_file_paths.setdefault(job_id, {}).setdefault(task_id, {})[
-                        manifest_path.path
-                    ] = None
-        for job_id, task_id, manifest_path in path_owner.values():
-            job_manifest_paths.setdefault(job_id, []).append(manifest_path)
+    # Visit manifests oldest-to-newest by their S3 LastModified timestamp so the last write of
+    # any shared path wins.
+    # normcased destination path -> the (job, task) that wrote it last. Overwriting the key IS
+    # the dedup rule: exactly one job and one task owns each path, so a path emitted by several
+    # manifests — a task retry, a requeue under a new task, or two jobs sharing an output path —
+    # is downloaded once and counted once. Without this, parallel threads could write the same
+    # path simultaneously and corrupt it under OVERWRITE. Because we iterate oldest-to-newest,
+    # the surviving owner is the newest writer. Content correctness is unaffected: jobs sharing
+    # a path render the same bytes, so only the job_id credited in the status file differs, and
+    # a job that loses a path still reports accurate status via the filesystem check below.
+    path_owner: dict[str, tuple[str, Optional[str], BaseManifestPath]] = {}
+    for downloaded in sorted(downloaded_manifests, key=lambda item: item.last_modified):
+        job_id = downloaded.job_id
+        task_id = _extract_task_id_from_s3_key(downloaded.manifest_s3_key)
+        for manifest_path in downloaded.manifest.paths:
+            path_owner[os.path.normcase(manifest_path.path)] = (job_id, task_id, manifest_path)
             if task_id:
-                job_task_manifest_paths.setdefault(job_id, {}).setdefault(task_id, []).append(
-                    manifest_path
-                )
-    else:
-        # Attribution skipped: download everything anyway, decoupled from per-job tracking.
-        # Collect every downloaded path (deduped) under a synthetic bucket keyed by "" so it
-        # never collides with a real job id. Per-job (and per-task) counts aren't populated this
-        # run, but no files are lost; the "" bucket feeds the run-level stats and never becomes a
-        # per-job status entry.
-        fallback_paths: dict[str, BaseManifestPath] = {}
-        for manifest_tuple in downloaded_manifests:
-            if manifest_tuple is not None:
-                _, manifest = manifest_tuple
-                for manifest_path in manifest.paths:
-                    fallback_paths.setdefault(os.path.normcase(manifest_path.path), manifest_path)
-        if fallback_paths:
-            job_manifest_paths[""] = list(fallback_paths.values())
+                task_file_paths.setdefault(job_id, {}).setdefault(task_id, {})[
+                    manifest_path.path
+                ] = None
+    for job_id, task_id, manifest_path in path_owner.values():
+        job_manifest_paths.setdefault(job_id, []).append(manifest_path)
+        if task_id:
+            job_task_manifest_paths.setdefault(job_id, {}).setdefault(task_id, []).append(
+                manifest_path
+            )
 
     all_task_file_paths: dict[str, dict[str, list[str]]] = {
         job_id: {task_id: list(paths) for task_id, paths in task_map.items()}
@@ -1680,9 +1889,6 @@ def _incremental_output_download(
     # download_status is optional: absent means "derive from error_code"; "farm_failed" is set
     # explicitly for tasks that failed on the farm (no download was attempted).
     task_download_results: dict[str, dict[str, dict[str, Any]]] = {}
-    # Set when the synthetic "" fallback bucket (attribution skipped) failed to download —
-    # gates the timestamp advance below so the lost window is re-attempted next run.
-    fallback_download_failed = False
 
     if not dry_run:
         start_t = time.perf_counter_ns()
@@ -1919,15 +2125,6 @@ def _incremental_output_download(
         if cancelled:
             raise AssetSyncCancelledError("File download cancelled.")
 
-        # The synthetic fallback bucket (used when attribution was skipped) is retained in
-        # job_download_results so the run-level file/byte stats and the success/failure signal are
-        # computed from it — dropping it would report zero downloads (on success) or a false
-        # success (on failure) for a run that actually moved the full window. It is never a real
-        # job id, so it stays out of the per-job status entries (built from categorized_job_ids
-        # only) and the failed-jobs tracker (comprehensions below skip falsy job ids). On failure
-        # the flag also holds the timestamp back so the lost window is re-attempted next run.
-        fallback_download_failed = job_download_results.get("", {}).get("error_code") is not None
-
         durations.download = time.perf_counter_ns() - start_t
         duration = datetime.now(tz=timezone.utc) - start_time
         downloaded_file_count = sum(
@@ -2045,11 +2242,32 @@ def _incremental_output_download(
                 "error_message": any_error["error_message"] if any_error else None,
             }
 
+    # These jobs are retried like failed downloads: dropped from the checkpoint and tracked.
+    retry_job_errors = {
+        job_id: ("UNKNOWN", "the status of some tasks could not be read")
+        for job_id in holds.unreadable_status_job_ids
+    }
+    retry_job_errors.update(
+        {job_id: ("PATH_NOT_FOUND", reason) for job_id, reason in missing_manifest_reasons.items()}
+    )
+    for job_id, (error_code, error_message) in retry_job_errors.items():
+        retry_result = job_download_results.setdefault(
+            job_id,
+            {
+                "total_files": 0,
+                "downloaded_files": 0,
+                "downloaded_bytes": 0,
+                "failed_files": 0,
+                "error_code": None,
+                "error_message": None,
+            },
+        )
+        if retry_result["error_code"] is None:
+            retry_result["error_code"] = error_code
+            retry_result["error_message"] = error_message
+
     # Remove failed jobs from checkpoint so they're treated as new (added) next run.
     # Track them in the failed jobs file so they're retried even after the timestamp advances.
-    # The synthetic "" fallback bucket (kept above only when it failed) is not a real job, so it
-    # is excluded here — it must never reach the checkpoint filter or the failed-jobs tracker. Its
-    # retry is driven by the held-back timestamp (fallback_download_failed), not per-job tracking.
     failed_job_ids = {
         job_id
         for job_id, r in job_download_results.items()
@@ -2074,11 +2292,7 @@ def _incremental_output_download(
 
     # Always advance the timestamp — failed jobs are tracked separately so they don't
     # pin the global window. This prevents a single stuck job from degrading the entire queue.
-    # Exception: when attribution was skipped, there is no per-job tracker entry to carry a
-    # failed download's retry, so the global window is the only retry lever — hold it back on
-    # a fallback failure so the lost outputs are re-attempted next run.
-    if not fallback_download_failed:
-        checkpoint.downloads_completed_timestamp = new_completed_timestamp
+    checkpoint.downloads_completed_timestamp = new_completed_timestamp
 
     stats: dict[str, Any] = {
         "downloaded_session_actions": sum(
