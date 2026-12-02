@@ -1,2 +1,3 @@
-pip-licenses
+# 6.x returns UNKNOWN license text with --with-license-file, which fails the check. See #1455.
+pip-licenses == 5.*
 uv
