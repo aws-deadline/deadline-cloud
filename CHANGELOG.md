@@ -1,3 +1,8 @@
+## 0.61.0 (2026-12-03)
+
+### Bug Fixes
+* `deadline queue sync-output` now waits for a session's tasks to finish before downloading their output. Before, it could try to download output that wasn't available yet, and the missing file failed every run until the output arrived or you ran `--force-bootstrap`. (#1449)
+* Job submission with job attachments, `deadline job download-output`, `deadline job download-input`, `deadline manifest upload` and `deadline manifest download` no longer fail with a `TypeError` when the service returns new fields in a queue's job attachment settings. (#1451)
 ## 0.60.12 (2026-11-19)
 
 ### Features
