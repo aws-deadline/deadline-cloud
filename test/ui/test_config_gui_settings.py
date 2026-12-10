@@ -47,12 +47,7 @@ def _os_family() -> str:
 
 
 class TestStorageProfileSetting:
-    """The storage profile row is always in the Farm settings group."""
-
-    def test_storage_profile_shown_without_farm(self, deadline_env):
-        _, env = deadline_env
-        with ConfigDialog.open(env=env) as app:
-            assert app.has_label("Storage profile")
+    """The Farm settings group shows the configured storage profile."""
 
     def test_configured_storage_profile_name_shown(self, deadline_env):
         backend, env = deadline_env

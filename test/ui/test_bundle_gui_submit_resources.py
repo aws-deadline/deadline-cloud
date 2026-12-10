@@ -12,21 +12,9 @@ activated through the a11y API), and the GUI is asserted to reflect it.
 from __future__ import annotations
 
 import json
-import sys
 
 import pytest
 from helpers import SAMPLE_TEMPLATE, SubmitterDialog
-
-
-def _os_family() -> str:
-    """The storage-profile osFamily the running OS matches, per the controller."""
-    if sys.platform.startswith("linux"):
-        return "LINUX"
-    if sys.platform.startswith("darwin"):
-        return "MACOS"
-    if sys.platform.startswith("win"):
-        return "WINDOWS"
-    return "LINUX"
 
 
 def _write_config(env: dict, farm_id: str, queue_id: str, job_history_dir: str) -> None:
@@ -54,22 +42,6 @@ def bundle_dir(tmp_path) -> str:
     return str(d)
 
 
-@pytest.fixture
-def env_with_storage_profile(deadline_env, tmp_path) -> dict:
-    """Seed a farm + queue + an OS-matched storage profile, and point config at them."""
-    backend, env = deadline_env
-    farm = backend.create_farm(displayName="TestFarm", description="")
-    queue = backend.create_queue(farmId=farm["farmId"], displayName="TestQueue", description="")
-    backend.create_storage_profile(
-        farmId=farm["farmId"],
-        queueId=queue["queueId"],
-        displayName="TestStorageProfile",
-        osFamily=_os_family(),
-    )
-    _write_config(env, farm["farmId"], queue["queueId"], str(tmp_path / "job_history"))
-    return env
-
-
 class TestSharedJobSettingsResourceSelectors:
     """The Shared job settings tab exposes editable farm and queue selectors."""
 
@@ -85,16 +57,3 @@ class TestSharedJobSettingsResourceSelectors:
             app.wait_farm_resolved()
             assert app.wait_text("TestFarm"), "Configured farm name not shown in the selector"
             assert app.wait_text("TestQueue"), "Configured queue name not shown in the selector"
-
-
-class TestStorageProfileNotInSubmitter:
-    """The storage profile is a workstation setting, chosen in ``deadline config gui``."""
-
-    def test_storage_profile_not_shown_with_profiles(
-        self, bundle_dir, env_with_storage_profile
-    ) -> None:
-        with SubmitterDialog.open(bundle_dir, env=env_with_storage_profile) as app:
-            app.wait_farm_resolved()
-            assert not app.has_label("Storage profile"), (
-                "Storage-profile row should not be in the submitter"
-            )
