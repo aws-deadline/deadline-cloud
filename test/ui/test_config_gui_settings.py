@@ -47,12 +47,12 @@ def _os_family() -> str:
 
 
 class TestStorageProfileSetting:
-    """The default storage profile row is always in the Farm settings group."""
+    """The storage profile row is always in the Farm settings group."""
 
     def test_storage_profile_shown_without_farm(self, deadline_env):
         _, env = deadline_env
         with ConfigDialog.open(env=env) as app:
-            assert app.has_label("Default storage profile")
+            assert app.has_label("Storage profile")
 
     def test_configured_storage_profile_name_shown(self, deadline_env):
         backend, env = deadline_env
@@ -68,7 +68,7 @@ class TestStorageProfileSetting:
         cli_set(env, "defaults.queue_id", queue_id)
         cli_set(env, "settings.storage_profile_id", sp_id)
         with ConfigDialog.open(env=env) as app:
-            assert app.has_label("Default storage profile")
+            assert app.has_label("Storage profile")
             assert app.wait_text("TestStorageProfile")
 
 

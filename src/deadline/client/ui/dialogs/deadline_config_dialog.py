@@ -338,7 +338,7 @@ class DeadlineWorkstationConfigWidget(QWidget):
         # Lists the profiles of the default queue chosen in the submitter.
         self.storage_profile_box = DeadlineStorageProfileListComboBoxController(parent=group)
         storage_profile_label = self.labels["settings.storage_profile_id"] = QLabel(
-            tr("Default storage profile")
+            tr("Storage profile")
         )
         self.storage_profile_box.user_selected.connect(self.storage_profile_changed)
         self.storage_profile_box.background_exception.connect(self.handle_background_exception)

@@ -95,6 +95,6 @@ class TestStorageProfileNotInSubmitter:
     ) -> None:
         with SubmitterDialog.open(bundle_dir, env=env_with_storage_profile) as app:
             app.wait_farm_resolved()
-            assert not app.has_label("Default storage profile"), (
+            assert not app.has_label("Storage profile"), (
                 "Storage-profile row should not be in the submitter"
             )
