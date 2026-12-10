@@ -428,7 +428,11 @@ class DeadlineApp:
         _terminate(self.proc)
 
     def _signal_terminate(self) -> None:
-        """Ask the subprocess to shut down gracefully via SIGTERM."""
+        """Ask the subprocess to quit via SIGTERM, which the conftest shim handles.
+
+        Windows has no SIGTERM, so there this kills the process outright and
+        anything it would print on exit is lost.
+        """
         import signal
 
         _send_signal_to_proc(self.proc, signal.SIGTERM)
@@ -607,7 +611,7 @@ class SubmitterDialog(DeadlineApp):
         )
 
     def submit_and_ok(self, timeout: float = SUBMIT_TIMEOUT) -> None:
-        """Click Submit, wait for success, click Ok."""
+        """Click Submit, wait for success, click Ok, wait for the progress dialog to close."""
         self.button("Submit").press()
         deadline = time.monotonic() + timeout
         status = ""
@@ -621,6 +625,7 @@ class SubmitterDialog(DeadlineApp):
                 btn = self._progress_button(ok_name)
                 if btn.exists():
                     btn.press()
+                    self._wait_progress_dialog_closed()
                     return
             self.dump_tree()
             raise AssertionError("Submission complete but could not find Ok/OK button to press")
@@ -632,6 +637,28 @@ class SubmitterDialog(DeadlineApp):
             f"Progress dialog did not reach a terminal state within {timeout}s. "
             f"Last status_label: {status!r}"
         )
+
+    def _wait_progress_dialog_closed(self, timeout: float = CLOSE_TIMEOUT) -> None:
+        """Block until the modal progress dialog is gone or the process exits.
+
+        An accessibility press is delivered asynchronously, so the progress dialog
+        outlives ``press()`` by a moment. While it is up it modally blocks the
+        submitter, and Qt drops close requests to blocked windows, so closing the
+        submitter right away can leave the process running until it is killed.
+        """
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.proc.poll() is not None:
+                return
+            try:
+                if not self.locator(self._progress_selector).exists():
+                    return
+            except xa11y.XA11yError:
+                if self.proc.poll() is not None:
+                    return
+            time.sleep(0.1)
+        self.dump_tree()
+        raise TimeoutError(f"Progress dialog did not close within {timeout}s of pressing Ok")
 
     def _progress_status_label_text(self) -> str:
         """Return the progress dialog's status_label text, or ""."""
