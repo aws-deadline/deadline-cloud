@@ -37,6 +37,12 @@ This library requires:
 1. Python 3.9 through 3.14; and
 2. Linux, Windows, or macOS operating system.
 
+Use version 0.61.0 or later with current versions of boto3 and botocore. Earlier versions can fail with
+`TypeError: JobAttachmentS3Settings.__init__() got an unexpected keyword argument` when botocore returns
+queue job attachment settings fields that the library doesn't recognize. The failure affects submitting
+jobs with files, downloading job output, and `deadline queue sync-output`. To fix it, run
+`pip install --upgrade deadline`.
+
 ## Versioning
 
 This package's version follows [Semantic Versioning 2.0](https://semver.org/), but is still considered to be in its
