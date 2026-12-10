@@ -360,6 +360,31 @@ class TestDeadlineUIController:
         assert kwargs["queueId"] == "queue-1"
         assert kwargs["region"] == "ap-northeast-1"
 
+    @patch("deadline.client.ui.controllers._deadline_controller.api")
+    def test_refresh_storage_profiles_uses_callers_config(self, mock_api, qtbot):
+        """The fetch uses the config passed in, even if another window re-points the
+        controller's config before the background task runs."""
+        from configparser import ConfigParser
+
+        controller = DeadlineUIController.getInstance()
+        mock_api.list_storage_profiles_for_queue.return_value = {"storageProfiles": []}
+        received = []
+        controller.storage_profiles_updated.connect(lambda x: received.append(x), _QueuedConnection)
+
+        callers_config = ConfigParser()
+        callers_config["defaults"] = {"aws_profile_name": "settings-profile"}
+        other_config = ConfigParser()
+        other_config["defaults"] = {"aws_profile_name": "submitter-profile"}
+
+        controller.refresh_storage_profiles(
+            farm_id="farm-123", queue_id="queue-1", config=callers_config
+        )
+        controller.set_config(other_config)
+        qtbot.waitUntil(lambda: len(received) > 0, timeout=2000)
+
+        _, kwargs = mock_api.list_storage_profiles_for_queue.call_args
+        assert kwargs["config"]["defaults"]["aws_profile_name"] == "settings-profile"
+
     def test_region_for_farm_returns_observed_region(self, qtbot):
         """region_for_farm returns the region observed while streaming, if known."""
         controller = DeadlineUIController.getInstance()
@@ -401,7 +426,7 @@ class TestDeadlineUIController:
         assert controller.region_for_farm("farm-nope") is None
 
     # ── Selection handlers (single source of truth) ───────────────────────────
-    # select_farm/select_queue/select_storage_profile persist to config and cascade.
+    # select_farm/select_queue persist to config and cascade.
     # They use fresh_deadline_config so persistence hits a temp file, not real config.
 
     @patch("deadline.client.ui.controllers._deadline_controller.api")
@@ -633,21 +658,6 @@ class TestDeadlineUIController:
         qtbot.waitUntil(lambda: len(params_received) > 0, timeout=2000)
         mock_api.get_queue_parameter_definitions.assert_called_once()
         assert params_received[0] == [{"name": "param1"}]
-
-    @patch("deadline.client.ui.controllers._deadline_controller.api")
-    def test_select_storage_profile_persists_without_cascade(
-        self, mock_api, qtbot, fresh_deadline_config
-    ):
-        """select_storage_profile persists only; it has no dependents to cascade."""
-        from deadline.client.config import get_setting
-
-        controller = DeadlineUIController.getInstance()
-
-        controller.select_storage_profile("sp-789")
-
-        assert get_setting("settings.storage_profile_id") == "sp-789"
-        mock_api.list_storage_profiles_for_queue.assert_not_called()
-        mock_api.get_queue_parameter_definitions.assert_not_called()
 
     @patch("deadline.client.ui.controllers._deadline_controller.api")
     def test_queue_params_success_emits_load_succeeded(

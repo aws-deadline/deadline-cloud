@@ -386,6 +386,7 @@ class DeadlineUIController(QObject):
         self,
         farm_id: Optional[str] = None,
         queue_id: Optional[str] = None,
+        config: Optional[ConfigParser] = None,
     ) -> None:
         """
         Fetch storage profiles for a queue.
@@ -393,6 +394,8 @@ class DeadlineUIController(QObject):
         Args:
             farm_id: Farm ID. If None, uses current farm.
             queue_id: Queue ID. If None, uses current queue.
+            config: Config whose AWS profile to call with. If None, uses the
+                controller's config.
         """
         if farm_id is None:
             farm_id = self._current_farm_id
@@ -402,6 +405,13 @@ class DeadlineUIController(QObject):
         if not farm_id or not queue_id:
             self.storage_profiles_updated.emit([])
             return
+
+        # Snapshot on the GUI thread: another window may call set_config before the
+        # worker runs, and the fetch must use this caller's AWS profile.
+        call_config = self._config
+        if config is not None:
+            call_config = ConfigParser()
+            call_config.read_dict(config)
 
         region = self.region_for_farm(farm_id)
         self.storage_profiles_loading.emit(True)
@@ -413,10 +423,15 @@ class DeadlineUIController(QObject):
             farm_id=farm_id,
             queue_id=queue_id,
             region=region,
+            config=call_config,
         )
 
     def _fetch_storage_profiles(
-        self, farm_id: str, queue_id: str, region: Optional[str] = None
+        self,
+        farm_id: str,
+        queue_id: str,
+        region: Optional[str] = None,
+        config: Optional[ConfigParser] = None,
     ) -> ResourceList:
         """Fetch storage profiles from API. Runs in background thread."""
         # Determine current OS for filtering
@@ -430,7 +445,7 @@ class DeadlineUIController(QObject):
             current_os = "unknown"
 
         response = api.list_storage_profiles_for_queue(
-            config=self._config, region=region, farmId=farm_id, queueId=queue_id
+            config=config, region=region, farmId=farm_id, queueId=queue_id
         )
 
         profiles: ResourceList = []
@@ -583,17 +598,6 @@ class DeadlineUIController(QObject):
         self.refresh_storage_profiles()
         self.refresh_queue_parameters()
         self.selection_changed.emit()
-
-    def select_storage_profile(self, storage_profile_id: str) -> None:
-        """Persist a storage-profile selection.
-
-        A storage profile has no dependents and does not gate the Submit button or
-        queue parameters, so this only persists; no cascade or notification.
-
-        Args:
-            storage_profile_id: The newly selected storage profile ID (may be "").
-        """
-        set_setting("settings.storage_profile_id", storage_profile_id or "")
 
     def sync_selection_state(self, config: Optional[ConfigParser] = None) -> None:
         """Align the controller's cascade ids with the persisted config.

@@ -33,7 +33,6 @@ from ..controllers import DeadlineUIController
 from ._deadline_list_combo_boxes import (
     DeadlineFarmListComboBoxController,
     DeadlineQueueListComboBoxController,
-    DeadlineStorageProfileListComboBoxController,
 )
 from .openjd_parameters_widget import OpenJDParametersWidget
 
@@ -498,12 +497,10 @@ class DeadlineCloudSettingsWidget(QGroupBox):
     UI component for the AWS Deadline Cloud settings shown on the Shared job
     settings tab.
 
-    Hosts editable farm, queue, and storage-profile selectors. Selecting a
-    resource persists it to the config file immediately (there is no Apply
-    button on this tab) and cascades: choosing a farm reloads the queue list,
-    choosing a queue reloads the storage-profile list. The storage-profile row
-    is only shown when the selected queue actually has storage profiles for the
-    current OS.
+    Hosts editable farm and queue selectors. Selecting a resource persists it
+    to the config file immediately (there is no Apply button on this tab) and
+    cascades: choosing a farm reloads the queue list. The storage profile is a
+    workstation setting, chosen in the Settings dialog.
 
     Signals:
         selection_changed: Emitted after a farm or queue selection is persisted,
@@ -514,15 +511,12 @@ class DeadlineCloudSettingsWidget(QGroupBox):
     # Emitted after a farm/queue selection is persisted to config.
     selection_changed = Signal()
 
-    # Combo-box placeholder texts that do not represent a real, selectable resource.
-    _PLACEHOLDER_TEXTS = ("<refreshing>", "<none selected>")
-
     def __init__(self, *, parent: Optional[QWidget] = None):
         super().__init__(tr("Job submission settings"), parent=parent)
         self.deadline_settings: Dict[str, Any] = {"counter": -1}
         self.layout = QFormLayout(self)
         self.layout.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
-        # Keep the farm/queue/storage selectors visually close together, and trim the
+        # Keep the farm/queue selectors visually close together, and trim the
         # top/bottom padding inside the group box (~50% of the default 11px) so there
         # isn't excess space above and below the selectors.
         self.layout.setVerticalSpacing(4)
@@ -555,56 +549,16 @@ class DeadlineCloudSettingsWidget(QGroupBox):
         self.queue_box = DeadlineQueueListComboBoxController(parent=self)
         self.layout.addRow(self.queue_box_label, self.queue_box)
 
-        self.storage_profile_box_label = QLabel(tr("Default storage profile"))
-        self.storage_profile_box = DeadlineStorageProfileListComboBoxController(parent=self)
-        self.layout.addRow(self.storage_profile_box_label, self.storage_profile_box)
-        # Hidden until we confirm the selected queue has storage profiles.
-        self._set_storage_profile_visible(False)
-
         # Route genuine selections (user picks + lone-resource auto-select) to the
         # controller, which is the single owner of persistence and cascading. These
         # do NOT fire on programmatic display-sync (refresh_selected_id), so syncing
         # the combo to the stored value can't re-trigger a selection.
         self.farm_box.user_selected.connect(self._controller.select_farm)
         self.queue_box.user_selected.connect(self._controller.select_queue)
-        self.storage_profile_box.user_selected.connect(self._controller.select_storage_profile)
 
         # The controller emits selection_changed after it persists a farm/queue, so
         # the host dialog can reload queue parameters + refresh the Submit button.
         self._controller.selection_changed.connect(self.selection_changed, Qt.QueuedConnection)
-
-        # Recompute storage-profile visibility whenever its list changes.
-        model = self.storage_profile_box.box.model()
-        model.rowsInserted.connect(self._update_storage_profile_visibility)
-        model.rowsRemoved.connect(self._update_storage_profile_visibility)
-        model.modelReset.connect(self._update_storage_profile_visibility)
-        self._controller.storage_profiles_updated.connect(
-            self._update_storage_profile_visibility, Qt.QueuedConnection
-        )
-
-    def _set_storage_profile_visible(self, visible: bool) -> None:
-        """Show or hide the storage-profile row (label + combo)."""
-        self.storage_profile_box_label.setVisible(visible)
-        self.storage_profile_box.setVisible(visible)
-
-    def _has_real_storage_profiles(self) -> bool:
-        """True if the storage-profile combo holds at least one real profile."""
-        box = self.storage_profile_box.box
-        for i in range(box.count()):
-            if box.itemText(i) in self._PLACEHOLDER_TEXTS:
-                continue
-            if box.itemData(i):
-                return True
-        return False
-
-    def _update_storage_profile_visibility(self, *args) -> None:
-        """Show the storage-profile row only when real profiles are available.
-
-        Connected to several signals with differing signatures (the combo
-        model's rowsInserted/rowsRemoved/modelReset and the controller's
-        storage_profiles_updated), so it ignores its arguments.
-        """
-        self._set_storage_profile_visible(self._has_real_storage_profiles())
 
     def refresh_setting_controls(self, deadline_authorized):
         """
@@ -618,12 +572,12 @@ class DeadlineCloudSettingsWidget(QGroupBox):
         """
         config = config_file.read_config()
 
-        # Align the controller's cascade ids with what's persisted, so the queue/
-        # storage list fetches below use the current farm/queue (this refresh wasn't
-        # driven through select_*).
+        # Align the controller's cascade ids with what's persisted, so the queue
+        # list fetch below uses the current farm (this refresh wasn't driven
+        # through select_*).
         self._controller.sync_selection_state(config)
 
-        # Detect an AWS profile switch. Farm/queue/storage settings are profile-scoped,
+        # Detect an AWS profile switch. Farm/queue settings are profile-scoped,
         # so the combos must reflect the NEW profile. The combos apply the unified
         # selection rule on each list update (stored default, else lone resource, else
         # <none>); here we only need to drop the previous profile's stale list contents
@@ -633,7 +587,7 @@ class DeadlineCloudSettingsWidget(QGroupBox):
         profile_changed = new_profile != self._current_aws_profile
         self._current_aws_profile = new_profile
 
-        for box in (self.farm_box, self.queue_box, self.storage_profile_box):
+        for box in (self.farm_box, self.queue_box):
             box.set_config(config)
             if profile_changed:
                 box.clear_list()
@@ -641,5 +595,3 @@ class DeadlineCloudSettingsWidget(QGroupBox):
         if deadline_authorized:
             self.farm_box.refresh_list()
             self.queue_box.refresh_list()
-            self.storage_profile_box.refresh_list()
-        self._update_storage_profile_visibility()

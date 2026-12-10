@@ -1,6 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
-"""UI tests for ``deadline bundle gui-submit`` — the editable farm/queue/storage
+"""UI tests for ``deadline bundle gui-submit`` — the editable farm/queue
 selectors on the Shared job settings tab.
 
 Drives the real submitter GUI through the accessibility tree (xa11y) against an
@@ -87,26 +87,14 @@ class TestSharedJobSettingsResourceSelectors:
             assert app.wait_text("TestQueue"), "Configured queue name not shown in the selector"
 
 
-class TestStorageProfileVisibility:
-    """The storage-profile row appears only when the queue has matching profiles."""
+class TestStorageProfileNotInSubmitter:
+    """The storage profile is a workstation setting, chosen in ``deadline config gui``."""
 
-    def test_storage_profile_hidden_without_profiles(self, bundle_dir, submitter_env) -> None:
-        """The default seeded queue has no storage profiles, so the row stays hidden."""
-        with SubmitterDialog.open(bundle_dir, env=submitter_env) as app:
-            app.wait_farm_resolved()
-            assert not app.has_label("Default storage profile"), (
-                "Storage-profile row should be hidden when the queue has no profiles"
-            )
-
-    def test_storage_profile_shown_with_profiles(
+    def test_storage_profile_not_shown_with_profiles(
         self, bundle_dir, env_with_storage_profile
     ) -> None:
-        """A queue with an OS-matched storage profile reveals the storage-profile row."""
         with SubmitterDialog.open(bundle_dir, env=env_with_storage_profile) as app:
             app.wait_farm_resolved()
-            # The row reveals once the queue's storage profiles load. The combo itself
-            # sits on "<none selected>" until the user picks one (none is configured),
-            # so we assert on the row (label) appearing rather than a profile name.
-            assert app.wait_text("Default storage profile"), (
-                "Storage-profile row should be visible when the queue has profiles"
+            assert not app.has_label("Default storage profile"), (
+                "Storage-profile row should not be in the submitter"
             )

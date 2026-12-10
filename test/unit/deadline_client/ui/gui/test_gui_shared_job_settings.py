@@ -1,6 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
-"""GUI tests for the editable farm/queue/storage-profile selectors on the Shared
+"""GUI tests for the editable farm/queue selectors on the Shared
 job settings tab (``DeadlineCloudSettingsWidget``) using pytest-qt.
 
 These mirror the controller-driven patterns in ``test_settings_dialogue.py`` but
@@ -207,12 +207,9 @@ class TestSelectorLayout:
         assert widget.farm_box.refresh_button is not None
         assert widget.queue_box.refresh_button is not None
 
-    def test_storage_profile_row_hidden_initially(self, widget):
-        """Storage-profile row starts hidden until a queue with profiles is selected."""
-        # Use isHidden() (the explicit hidden flag) rather than isVisible(), which is
-        # always False in offscreen tests because the widget is never shown.
-        assert widget.storage_profile_box.isHidden()
-        assert widget.storage_profile_box_label.isHidden()
+    def test_no_storage_profile_selector(self, widget):
+        """The storage profile is a workstation setting, chosen in the Settings dialog."""
+        assert not hasattr(widget, "storage_profile_box")
 
 
 class TestDropdownPopulation:
@@ -232,23 +229,6 @@ class TestDropdownPopulation:
             widget.queue_box.refresh_list()
         QApplication.processEvents()
         assert "Test Queue" in _items(widget.queue_box.box)
-
-    def test_storage_profile_dropdown_populated_from_backend(self, qtbot, widget, seeded_backend):
-        _, farm_id, queue_id = seeded_backend
-        config_file.set_setting("defaults.farm_id", farm_id)
-        config_file.set_setting("defaults.queue_id", queue_id)
-        controller = DeadlineUIController.getInstance()
-        widget.refresh_setting_controls(deadline_authorized=True)
-        with qtbot.waitSignal(controller.storage_profiles_updated, timeout=5000):
-            widget.storage_profile_box.refresh_list()
-        QApplication.processEvents()
-        items = _items(widget.storage_profile_box.box)
-        if sys.platform.startswith("linux"):
-            assert "Linux Storage Profile" in items
-        elif sys.platform.startswith("darwin"):
-            assert "macOS Storage Profile" in items
-        elif sys.platform.startswith("win"):
-            assert "Windows Storage Profile" in items
 
 
 class TestPersistence:
@@ -322,66 +302,6 @@ class TestPersistence:
         assert config_file.get_setting("defaults.queue_id") == queue_id_2
         assert config_file.get_setting("settings.storage_profile_id") == ""
 
-    def test_selecting_storage_profile_persists(self, qtbot, widget, seeded_backend):
-        backend, farm_id, queue_id = seeded_backend
-        config_file.set_setting("defaults.farm_id", farm_id)
-        config_file.set_setting("defaults.queue_id", queue_id)
-
-        controller = DeadlineUIController.getInstance()
-        widget.refresh_setting_controls(deadline_authorized=True)
-        with qtbot.waitSignal(controller.storage_profiles_updated, timeout=5000):
-            widget.storage_profile_box.refresh_list()
-        QApplication.processEvents()
-
-        # Pick the storage profile for this OS (the only real entry beyond the placeholder).
-        sp_combo = widget.storage_profile_box.box
-        real = [
-            sp_combo.itemData(i)
-            for i in range(sp_combo.count())
-            if sp_combo.itemData(i)
-            and sp_combo.itemText(i) not in ("<refreshing>", "<none selected>")
-        ]
-        assert real, f"expected a real storage profile, got {_items(sp_combo)}"
-        _select_by_data(sp_combo, real[0])
-        QApplication.processEvents()
-
-        assert config_file.get_setting("settings.storage_profile_id") == real[0]
-
-
-class TestStorageProfileVisibility:
-    def test_storage_profile_shown_when_queue_has_profiles(self, qtbot, widget, seeded_backend):
-        """The storage-profile row appears once a queue with profiles is loaded."""
-        _, farm_id, queue_id = seeded_backend
-        config_file.set_setting("defaults.farm_id", farm_id)
-        config_file.set_setting("defaults.queue_id", queue_id)
-
-        controller = DeadlineUIController.getInstance()
-        widget.refresh_setting_controls(deadline_authorized=True)
-        with qtbot.waitSignal(controller.storage_profiles_updated, timeout=5000):
-            widget.storage_profile_box.refresh_list()
-        QApplication.processEvents()
-
-        assert widget._has_real_storage_profiles()
-        assert not widget.storage_profile_box.isHidden()
-        assert not widget.storage_profile_box_label.isHidden()
-
-    def test_storage_profile_hidden_when_queue_has_no_profiles(self, qtbot, widget, seeded_backend):
-        """A queue with no storage profiles keeps the row hidden."""
-        backend, farm_id, _ = seeded_backend
-        empty_queue = backend.create_queue(farmId=farm_id, displayName="No-SP Queue")
-        empty_queue_id = empty_queue["queueId"]
-        config_file.set_setting("defaults.farm_id", farm_id)
-        config_file.set_setting("defaults.queue_id", empty_queue_id)
-
-        controller = DeadlineUIController.getInstance()
-        widget.refresh_setting_controls(deadline_authorized=True)
-        with qtbot.waitSignal(controller.storage_profiles_updated, timeout=5000):
-            widget.storage_profile_box.refresh_list()
-        QApplication.processEvents()
-
-        assert not widget._has_real_storage_profiles()
-        assert widget.storage_profile_box.isHidden()
-
 
 class TestCascade:
     def test_farm_change_triggers_queue_refresh(self, qtbot, widget, seeded_backend):
@@ -437,12 +357,13 @@ class TestCascade:
     def test_farm_change_does_not_show_stale_queue_or_storage_id(
         self, qtbot, widget, seeded_backend
     ):
-        """Regression for the reported bug: changing farms must not leave the queue and
-        storage-profile combos *displaying a raw id* from the previously selected farm.
+        """Regression for the reported bug: changing farms must not leave the queue
+        combo *displaying a raw id* from the previously selected farm, and must clear
+        the stored storage profile.
 
         The user picks a new farm that has neither queues nor storage profiles. The old
-        farm's queue/storage ids must not linger as raw-id rows (``queue-...`` /
-        ``sp-...``); the combos must fall back to ``<none selected>``.
+        farm's queue id must not linger as a raw-id row (``queue-...``); the combo must
+        fall back to ``<none selected>``.
 
         The defect only surfaces when the combo reads a *stale* config object: when
         ``select_farm`` persists the cleared ids, ``set_setting`` writes to disk and the
@@ -489,10 +410,6 @@ class TestCascade:
         queue_text = widget.queue_box.box.currentText()
         assert queue_text != queue_a, f"queue combo shows stale raw id: {queue_text!r}"
         assert widget.queue_box.box.currentData() == ""
-
-        sp_text = widget.storage_profile_box.box.currentText()
-        assert sp_text != sp_a, f"storage profile combo shows stale raw id: {sp_text!r}"
-        assert widget.storage_profile_box.box.currentData() == ""
 
 
 class TestProfileSwitch:

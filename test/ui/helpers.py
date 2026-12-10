@@ -358,6 +358,30 @@ class DeadlineApp:
         """Return every element with the given *role*, depth-first."""
         return self._app.locator(role).elements()
 
+    def has_label(self, text: str) -> bool:
+        """True if a *visible* static_text label with the given *text* exists.
+
+        Visibility (not mere presence) is the contract callers want - e.g. a row
+        hidden via ``setVisible(False)``. macOS/Windows AT-SPI prune a hidden widget
+        from the tree, but
+        Linux AT-SPI keeps it as a present-but-not-showing node, so an ``exists()``
+        check alone reports a correctly-hidden label as present on Linux. Filtering
+        on ``element.visible`` makes the check behave the same on every platform.
+        """
+        for element in self.locator(f'static_text[name="{text}"]').elements():
+            if element.visible:
+                return True
+        return False
+
+    def wait_text(self, needle: str, timeout: float = FARM_RESOLVE_TIMEOUT) -> bool:
+        """Poll the accessibility tree until *needle* appears, returning success."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.tree_contains_text(needle):
+                return True
+            time.sleep(0.25)
+        return False
+
     def tree_contains_text(self, needle: str) -> bool:
         """True if any element in the tree has *needle* in its name or value."""
         return needle in self._app.dump()
@@ -526,30 +550,6 @@ class SubmitterDialog(DeadlineApp):
             f"Farm name {farm_name!r} did not appear in the submitter's "
             f"accessibility tree within {timeout}s"
         )
-
-    def has_label(self, text: str) -> bool:
-        """True if a *visible* static_text label with the given *text* exists.
-
-        Visibility (not mere presence) is the contract callers want - e.g. the
-        storage-profile row is hidden via ``setVisible(False)`` when its queue has
-        no profiles. macOS/Windows AT-SPI prune a hidden widget from the tree, but
-        Linux AT-SPI keeps it as a present-but-not-showing node, so an ``exists()``
-        check alone reports a correctly-hidden label as present on Linux. Filtering
-        on ``element.visible`` makes the check behave the same on every platform.
-        """
-        for element in self.locator(f'static_text[name="{text}"]').elements():
-            if element.visible:
-                return True
-        return False
-
-    def wait_text(self, needle: str, timeout: float = FARM_RESOLVE_TIMEOUT) -> bool:
-        """Poll the accessibility tree until *needle* appears, returning success."""
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if self.tree_contains_text(needle):
-                return True
-            time.sleep(0.25)
-        return False
 
     def export_bundle(self, *, to_queue: bool = False) -> None:
         """Drive the 'Save bundle as' export dialog end to end.

@@ -51,6 +51,7 @@ from ..deadline_authentication_status import DeadlineAuthenticationStatus
 from ...config import config_file, get_setting_default, str2bool
 from .._utils import block_signals, tr
 from ..widgets import DirectoryPickerWidget
+from ..widgets._deadline_list_combo_boxes import DeadlineStorageProfileListComboBoxController
 from ..widgets.deadline_authentication_status_widget import (
     DeadlineAuthenticationStatusWidget,
 )
@@ -89,7 +90,9 @@ class DeadlineConfigDialog(QDialog):
             deadline_config.config_box.aws_profiles_box.setFocus()
 
         deadline_config.exec_()
-        return deadline_config.changes_were_applied
+        changes_were_applied = deadline_config.changes_were_applied
+        deadline_config.deleteLater()
+        return changes_were_applied
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(
@@ -137,6 +140,10 @@ class DeadlineConfigDialog(QDialog):
         )
         self.layout.addWidget(self.auth_status_box)
         self.deadline_authentication_status.deadline_config_changed.connect(self.config_box.refresh)
+        # Disconnected in done(), so a closed dialog stops reacting to the singleton.
+        self.deadline_authentication_status.api_availability_changed.connect(
+            self.config_box.refresh_storage_profile_list
+        )
 
         # We only use a Close button, not OK/Cancel, because we live update the settings.
         self.button_box = QDialogButtonBox(
@@ -160,6 +167,12 @@ class DeadlineConfigDialog(QDialog):
     def accept(self):
         if self.config_box.apply():
             super().accept()
+
+    def done(self, result):
+        self.deadline_authentication_status.api_availability_changed.disconnect(
+            self.config_box.refresh_storage_profile_list
+        )
+        super().done(result)
 
     def reject(self):
         self.deadline_authentication_status.set_config(config_file.read_config())
@@ -216,6 +229,7 @@ class DeadlineWorkstationConfigWidget(QWidget):
         self._build_ui()
         self._fill_aws_profiles_box()
         self.refresh()
+        self.refresh_storage_profile_list()
 
     def minimumSizeHint(self):
         return QSize(500, 800)
@@ -320,6 +334,15 @@ class DeadlineWorkstationConfigWidget(QWidget):
 
     def _build_farm_settings_ui(self, group, layout):
         layout.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
+
+        # Lists the profiles of the default queue chosen in the submitter.
+        self.storage_profile_box = DeadlineStorageProfileListComboBoxController(parent=group)
+        storage_profile_label = self.labels["settings.storage_profile_id"] = QLabel(
+            tr("Default storage profile")
+        )
+        self.storage_profile_box.user_selected.connect(self.storage_profile_changed)
+        self.storage_profile_box.background_exception.connect(self.handle_background_exception)
+        layout.addRow(storage_profile_label, self.storage_profile_box)
 
         item_name_copied = JobAttachmentsFileSystem.COPIED.value
         item_name_virtual = JobAttachmentsFileSystem.VIRTUAL.value
@@ -795,6 +818,9 @@ class DeadlineWorkstationConfigWidget(QWidget):
             )
             self.job_bundle_dir_edit.setText(job_bundle_dir)
 
+        self.storage_profile_box.set_config(self.config)
+        self.storage_profile_box.refresh_selected_id()
+
         for refresh_callback in self._refresh_callbacks:
             refresh_callback()
 
@@ -846,14 +872,28 @@ class DeadlineWorkstationConfigWidget(QWidget):
 
     def aws_profile_changed(self, value):
         self.changes["defaults.aws_profile_name"] = value
+        # The storage profile is scoped to the old profile's farm; applying it after
+        # the switch would write it into the new profile's farm section.
+        self.changes.pop("settings.storage_profile_id", None)
         # Do NOT clear farm/queue/storage here. These settings are profile-scoped
         # (each profile has its own config section), so switching profiles already
         # surfaces the new profile's own stored values. Clearing them would instead
         # write empty values into the *new* profile's section - destroying the very
         # defaults we're switching to (and orphaning the queue under a malformed
-        # section). The farm/queue/storage selectors live on the submit dialog's
-        # Shared job settings tab and re-derive their selection from the switched-to
-        # profile on the next refresh.
+        # section). The farm/queue selectors live on the submit dialog's Shared job
+        # settings tab and re-derive their selection from the switched-to profile on
+        # the next refresh.
+        self.storage_profile_box.clear_list()
+        self.refresh()
+        self.refresh_storage_profile_list()
+
+    def refresh_storage_profile_list(self):
+        # Uses the cached availability so the main thread never blocks on an API call.
+        if DeadlineAuthenticationStatus.getInstance().api_availability:
+            self.storage_profile_box.refresh_list()
+
+    def storage_profile_changed(self, storage_profile_id: str):
+        self.changes["settings.storage_profile_id"] = storage_profile_id or ""
         self.refresh()
 
     def job_history_dir_changed(self):

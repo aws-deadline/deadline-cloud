@@ -181,6 +181,39 @@ on any thread, so (see "Qt object ownership and lifetime" in DEVELOPMENT.md):
 4. GUI tests must not use the real Deadline config: use `fresh_deadline_config`.
 5. Add new job parameter controls to `TestControlsAreNotInReferenceCycles`.
 
+### Screenshots for UI changes
+
+Any PR that changes what the GUI looks like must include before and after
+screenshots that show the change, in a table in the PR description:
+
+```markdown
+| Before | After |
+|--------|-------|
+| ![before](url) | ![after](url) |
+```
+
+Use `scripts/demo_gui.py` to run the GUI against seeded mock data (the
+`MockDeadlineBackend` from the UI tests), so no AWS account or farm is needed.
+Add seed data in its `_seed` function if the change needs it.
+
+```bash
+hatch run python scripts/demo_gui.py --screenshot after.png                 # submitter dialog
+hatch run python scripts/demo_gui.py --screenshot after.png -- config gui   # settings dialog
+hatch run python scripts/demo_gui.py --queue empty                          # queue with no storage profiles
+```
+
+For "before", commit your work, swap in mainline's version of the changed `src/`
+files, take the same screenshot, then restore yours:
+
+```bash
+git checkout origin/mainline -- <changed src/ files>
+hatch run python scripts/demo_gui.py --screenshot before.png
+git checkout HEAD -- <changed src/ files>
+```
+
+`gh` can't upload images. Push them to a branch on your fork and link the
+`raw.githubusercontent.com` URLs, or drag them into the PR on github.com.
+
 ## Dependencies
 
 Minimize new dependencies. This library is used from embedded Python within

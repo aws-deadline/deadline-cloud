@@ -13,6 +13,14 @@ See [DEVELOPMENT.md](https://github.com/aws-deadline/deadline-cloud/blob/mainlin
 - Have you run the unit tests?
 - Have you run the integration tests?
 
+### Screenshots (UI changes only)
+
+If this change affects the GUI, add before and after screenshots that show it. `scripts/demo_gui.py` runs the GUI against mock data without a real farm.
+
+| Before | After |
+|--------|-------|
+|        |       |
+
 ### Was this change documented?
 
 - Are relevant docstrings in the code base updated?
