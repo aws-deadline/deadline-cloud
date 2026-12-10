@@ -660,6 +660,21 @@ class TestDeadlineUIController:
         assert params_received[0] == [{"name": "param1"}]
 
     @patch("deadline.client.ui.controllers._deadline_controller.api")
+    def test_select_storage_profile_persists_without_cascade(
+        self, mock_api, qtbot, fresh_deadline_config
+    ):
+        """select_storage_profile persists only; it has no dependents to cascade."""
+        from deadline.client.config import get_setting
+
+        controller = DeadlineUIController.getInstance()
+
+        controller.select_storage_profile("sp-789")
+
+        assert get_setting("settings.storage_profile_id") == "sp-789"
+        mock_api.list_storage_profiles_for_queue.assert_not_called()
+        mock_api.get_queue_parameter_definitions.assert_not_called()
+
+    @patch("deadline.client.ui.controllers._deadline_controller.api")
     def test_queue_params_success_emits_load_succeeded(
         self, mock_api, qtbot, fresh_deadline_config
     ):

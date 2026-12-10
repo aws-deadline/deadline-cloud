@@ -599,6 +599,17 @@ class DeadlineUIController(QObject):
         self.refresh_queue_parameters()
         self.selection_changed.emit()
 
+    def select_storage_profile(self, storage_profile_id: str) -> None:
+        """Persist a storage-profile selection.
+
+        A storage profile has no dependents and does not gate the Submit button or
+        queue parameters, so this only persists; no cascade or notification.
+
+        Args:
+            storage_profile_id: The newly selected storage profile ID (may be "").
+        """
+        set_setting("settings.storage_profile_id", storage_profile_id or "")
+
     def sync_selection_state(self, config: Optional[ConfigParser] = None) -> None:
         """Align the controller's cascade ids with the persisted config.
 
