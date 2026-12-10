@@ -33,6 +33,7 @@ from ..controllers import DeadlineUIController
 from ._deadline_list_combo_boxes import (
     DeadlineFarmListComboBoxController,
     DeadlineQueueListComboBoxController,
+    DeadlineStorageProfileListComboBoxController,  # noqa: F401  # kept importable from this public module
 )
 from .openjd_parameters_widget import OpenJDParametersWidget
 

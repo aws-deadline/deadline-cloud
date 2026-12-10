@@ -140,10 +140,11 @@ class DeadlineConfigDialog(QDialog):
         )
         self.layout.addWidget(self.auth_status_box)
         self.deadline_authentication_status.deadline_config_changed.connect(self.config_box.refresh)
-        # Disconnected in done(), so a closed dialog stops reacting to the singleton.
+        # Disconnected on finished, so a closed dialog stops reacting to the singleton.
         self.deadline_authentication_status.api_availability_changed.connect(
             self.config_box.refresh_storage_profile_list
         )
+        self.finished.connect(self._stop_listening_to_auth_status)
 
         # We only use a Close button, not OK/Cancel, because we live update the settings.
         self.button_box = QDialogButtonBox(
@@ -168,11 +169,10 @@ class DeadlineConfigDialog(QDialog):
         if self.config_box.apply():
             super().accept()
 
-    def done(self, result):
+    def _stop_listening_to_auth_status(self, _result: int) -> None:
         self.deadline_authentication_status.api_availability_changed.disconnect(
             self.config_box.refresh_storage_profile_list
         )
-        super().done(result)
 
     def reject(self):
         self.deadline_authentication_status.set_config(config_file.read_config())
