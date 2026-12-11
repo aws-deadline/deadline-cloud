@@ -594,46 +594,175 @@ class TestDeadlineUIController:
         assert controller.current_queue_id == "queue-456"
         assert get_setting("defaults.queue_id") == "queue-456"
 
-    @patch("deadline.client.ui.controllers._deadline_controller.api")
-    def test_select_queue_clears_stale_storage_profile(
-        self, mock_api, qtbot, fresh_deadline_config
-    ):
-        """select_queue clears the previous queue's storage profile."""
-        from deadline.client.config import get_setting, set_setting
-
-        set_setting("defaults.farm_id", "farm-123")
-        set_setting("settings.storage_profile_id", "old-sp")
-        controller = DeadlineUIController.getInstance()
-        controller._current_farm_id = "farm-123"
-        mock_api.list_storage_profiles_for_queue.return_value = {"storageProfiles": []}
-        mock_api.get_queue_parameter_definitions.return_value = []
-
-        controller.select_queue("queue-456")
-
-        assert get_setting("settings.storage_profile_id") == ""
-
-    @patch("deadline.client.ui.controllers._deadline_controller.api")
-    def test_select_queue_triggers_storage_profile_refresh(
-        self, mock_api, qtbot, fresh_deadline_config
-    ):
-        """select_queue triggers a storage profile refresh."""
+    def _queue_with_storage_profile(self, mock_api, queue_profile_ids):
+        """A controller on farm-123/queue-old with sp-1 stored; the new queue has *queue_profile_ids*."""
         from deadline.client.config import set_setting
 
         set_setting("defaults.farm_id", "farm-123")
+        set_setting("defaults.queue_id", "queue-old")
+        set_setting("settings.storage_profile_id", "sp-1")
         controller = DeadlineUIController.getInstance()
         controller._current_farm_id = "farm-123"
-        mock_api.list_storage_profiles_for_queue.return_value = {"storageProfiles": []}
+        controller._current_queue_id = "queue-old"
+        mock_api.list_storage_profiles_for_queue.return_value = {
+            "storageProfiles": [{"storageProfileId": sp_id} for sp_id in queue_profile_ids]
+        }
         mock_api.get_queue_parameter_definitions.return_value = []
+        return controller
 
-        storage_received = []
-        controller.storage_profiles_updated.connect(
-            lambda x: storage_received.append(x), _QueuedConnection
+    def _wait_for_storage_profile_check(self, qtbot, controller):
+        qtbot.waitUntil(
+            lambda: not controller._task_runner.is_running("check_queue_storage_profile"),
+            timeout=2000,
         )
+        qtbot.wait(50)  # let the queued on_success callback run
 
-        controller.select_queue("queue-456")
+    @patch("deadline.client.ui.controllers._deadline_controller.api")
+    def test_select_queue_keeps_storage_profile_the_new_queue_has(
+        self, mock_api, qtbot, fresh_deadline_config
+    ):
+        from deadline.client.config import get_setting
 
-        qtbot.waitUntil(lambda: len(storage_received) > 0, timeout=2000)
+        controller = self._queue_with_storage_profile(mock_api, ["sp-0", "sp-1"])
+
+        controller.select_queue("queue-new")
+        assert get_setting("settings.storage_profile_id") == ""  # until confirmed
+
+        self._wait_for_storage_profile_check(qtbot, controller)
+        assert get_setting("settings.storage_profile_id") == "sp-1"
+        _, kwargs = mock_api.list_storage_profiles_for_queue.call_args
+        assert (kwargs["farmId"], kwargs["queueId"]) == ("farm-123", "queue-new")
+
+    @patch("deadline.client.ui.controllers._deadline_controller.api")
+    def test_select_queue_clears_storage_profile_the_new_queue_lacks(
+        self, mock_api, qtbot, fresh_deadline_config
+    ):
+        from deadline.client.config import get_setting
+
+        controller = self._queue_with_storage_profile(mock_api, ["sp-other"])
+
+        controller.select_queue("queue-new")
+        self._wait_for_storage_profile_check(qtbot, controller)
+
         mock_api.list_storage_profiles_for_queue.assert_called_once()
+        assert get_setting("settings.storage_profile_id") == ""
+
+    @patch("deadline.client.ui.controllers._deadline_controller.api")
+    def test_reselecting_current_queue_keeps_storage_profile(
+        self, mock_api, qtbot, fresh_deadline_config
+    ):
+        """The queue combo emits on every pick, including the already-selected queue."""
+        from deadline.client.config import get_setting
+
+        controller = self._queue_with_storage_profile(mock_api, [])
+
+        controller.select_queue("queue-old")
+
+        assert get_setting("settings.storage_profile_id") == "sp-1"
+        mock_api.list_storage_profiles_for_queue.assert_not_called()
+
+    @patch("deadline.client.ui.controllers._deadline_controller.api")
+    def test_select_queue_without_storage_profile_skips_check(
+        self, mock_api, qtbot, fresh_deadline_config
+    ):
+        from deadline.client.config import set_setting
+
+        controller = self._queue_with_storage_profile(mock_api, ["sp-1"])
+        set_setting("settings.storage_profile_id", "")
+
+        controller.select_queue("queue-new")
+
+        mock_api.list_storage_profiles_for_queue.assert_not_called()
+
+    @patch("deadline.client.ui.controllers._deadline_controller.api")
+    def test_quick_second_queue_change_still_carries_storage_profile(
+        self, mock_api, qtbot, fresh_deadline_config
+    ):
+        """Picking another queue before the first check returns must not drop the profile."""
+        from deadline.client.config import get_setting
+
+        controller = self._queue_with_storage_profile(mock_api, ["sp-1"])
+
+        controller.select_queue("queue-b")
+        controller.select_queue("queue-c")  # the queue-b check hasn't been delivered yet
+
+        self._wait_for_storage_profile_check(qtbot, controller)
+        assert get_setting("settings.storage_profile_id") == "sp-1"
+        _, kwargs = mock_api.list_storage_profiles_for_queue.call_args
+        assert kwargs["queueId"] == "queue-c"
+
+    @patch("deadline.client.ui.controllers._deadline_controller.api")
+    def test_returning_to_a_queue_with_the_profile_restores_it(
+        self, mock_api, qtbot, fresh_deadline_config
+    ):
+        from deadline.client.config import get_setting
+
+        controller = self._queue_with_storage_profile(mock_api, [])
+        mock_api.list_storage_profiles_for_queue.side_effect = lambda **kw: {
+            "storageProfiles": [{"storageProfileId": "sp-1"}]
+            if kw["queueId"] == "queue-old"
+            else []
+        }
+
+        controller.select_queue("queue-lacks")
+        self._wait_for_storage_profile_check(qtbot, controller)
+        assert get_setting("settings.storage_profile_id") == ""
+
+        controller.select_queue("queue-old")
+        self._wait_for_storage_profile_check(qtbot, controller)
+        assert get_setting("settings.storage_profile_id") == "sp-1"
+
+    @patch("deadline.client.ui.controllers._deadline_controller.api")
+    def test_select_farm_drops_carried_storage_profile(
+        self, mock_api, qtbot, fresh_deadline_config
+    ):
+        controller = self._queue_with_storage_profile(mock_api, [])
+        mock_api.list_queues.return_value = {"queues": []}
+        controller.select_queue("queue-lacks")
+        self._wait_for_storage_profile_check(qtbot, controller)
+
+        controller.select_farm("farm-other")
+
+        assert controller._carried_storage_profile_id == ""
+
+    def test_storage_profile_check_ignored_when_persisted_queue_differs(
+        self, fresh_deadline_config
+    ):
+        """Settings can persist another queue without going through select_queue."""
+        from deadline.client.config import get_setting, set_setting
+
+        set_setting("defaults.farm_id", "farm-123")
+        set_setting("defaults.queue_id", "queue-from-settings")
+        controller = DeadlineUIController.getInstance()
+        controller._current_farm_id = "farm-123"
+        controller._current_queue_id = "queue-new"
+
+        controller._on_queue_storage_profile_checked(("farm-123", "queue-new", "sp-1", True))
+
+        assert get_setting("settings.storage_profile_id") == ""
+
+    def test_storage_profile_check_ignored_after_queue_changes(self, fresh_deadline_config):
+        from deadline.client.config import get_setting
+
+        controller = DeadlineUIController.getInstance()
+        controller._current_farm_id = "farm-123"
+        controller._current_queue_id = "queue-newer"
+
+        controller._on_queue_storage_profile_checked(("farm-123", "queue-new", "sp-1", True))
+
+        assert get_setting("settings.storage_profile_id") == ""
+
+    def test_storage_profile_check_keeps_users_newer_pick(self, fresh_deadline_config):
+        from deadline.client.config import get_setting, set_setting
+
+        controller = DeadlineUIController.getInstance()
+        controller._current_farm_id = "farm-123"
+        controller._current_queue_id = "queue-new"
+        set_setting("settings.storage_profile_id", "sp-picked-in-settings")
+
+        controller._on_queue_storage_profile_checked(("farm-123", "queue-new", "sp-1", True))
+
+        assert get_setting("settings.storage_profile_id") == "sp-picked-in-settings"
 
     @patch("deadline.client.ui.controllers._deadline_controller.api")
     def test_select_queue_triggers_queue_params_refresh(
