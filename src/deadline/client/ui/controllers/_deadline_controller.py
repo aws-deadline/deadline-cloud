@@ -167,6 +167,9 @@ class DeadlineUIController(QObject):
         # Current selection state (for cascading refreshes)
         self._current_farm_id: str = ""
         self._current_queue_id: str = ""
+        # The storage profile cleared by a queue change, held until a later queue in
+        # the same farm is confirmed to have it.
+        self._carried_storage_profile_id: str = ""
 
         # Maps farm_id -> region, populated as farms stream in from each region.
         # Used so downstream queue/storage-profile calls target the farm's region
@@ -386,6 +389,7 @@ class DeadlineUIController(QObject):
         self,
         farm_id: Optional[str] = None,
         queue_id: Optional[str] = None,
+        config: Optional[ConfigParser] = None,
     ) -> None:
         """
         Fetch storage profiles for a queue.
@@ -393,6 +397,8 @@ class DeadlineUIController(QObject):
         Args:
             farm_id: Farm ID. If None, uses current farm.
             queue_id: Queue ID. If None, uses current queue.
+            config: Config whose AWS profile to call with. If None, uses the
+                controller's config.
         """
         if farm_id is None:
             farm_id = self._current_farm_id
@@ -402,6 +408,13 @@ class DeadlineUIController(QObject):
         if not farm_id or not queue_id:
             self.storage_profiles_updated.emit([])
             return
+
+        # Snapshot on the GUI thread: another window may call set_config before the
+        # worker runs, and the fetch must use this caller's AWS profile.
+        call_config = self._config
+        if config is not None:
+            call_config = ConfigParser()
+            call_config.read_dict(config)
 
         region = self.region_for_farm(farm_id)
         self.storage_profiles_loading.emit(True)
@@ -413,10 +426,15 @@ class DeadlineUIController(QObject):
             farm_id=farm_id,
             queue_id=queue_id,
             region=region,
+            config=call_config,
         )
 
     def _fetch_storage_profiles(
-        self, farm_id: str, queue_id: str, region: Optional[str] = None
+        self,
+        farm_id: str,
+        queue_id: str,
+        region: Optional[str] = None,
+        config: Optional[ConfigParser] = None,
     ) -> ResourceList:
         """Fetch storage profiles from API. Runs in background thread."""
         # Determine current OS for filtering
@@ -430,7 +448,7 @@ class DeadlineUIController(QObject):
             current_os = "unknown"
 
         response = api.list_storage_profiles_for_queue(
-            config=self._config, region=region, farmId=farm_id, queueId=queue_id
+            config=config, region=region, farmId=farm_id, queueId=queue_id
         )
 
         profiles: ResourceList = []
@@ -554,6 +572,8 @@ class DeadlineUIController(QObject):
         # The previous queue/storage profile belong to the old farm.
         set_setting("defaults.queue_id", "")
         set_setting("settings.storage_profile_id", "")
+        self._carried_storage_profile_id = ""
+        self._task_runner.cancel("check_queue_storage_profile")
 
         self._current_farm_id = farm_id
         self._current_queue_id = ""
@@ -566,23 +586,95 @@ class DeadlineUIController(QObject):
         self.selection_changed.emit()
 
     def select_queue(self, queue_id: str) -> None:
-        """Persist a queue selection and cascade to storage profiles + queue params.
+        """Persist a queue selection and cascade to the storage profile + queue params.
 
-        Clears the previously selected storage profile (it is queue-scoped), then
-        refreshes the storage-profile list and queue parameters for the new queue.
+        When the queue changes, the stored storage profile is cleared, then restored
+        once the new queue is confirmed to be associated with it. Re-selecting the
+        current queue keeps it.
 
         Args:
             queue_id: The newly selected queue ID (may be "" to clear).
         """
+        previous_queue_id = config_file.get_setting("defaults.queue_id")
         set_setting("defaults.queue_id", queue_id)
-        # The previous storage profile belongs to the old queue.
-        set_setting("settings.storage_profile_id", "")
-
         self._current_queue_id = queue_id
 
-        self.refresh_storage_profiles()
+        if queue_id != previous_queue_id:
+            self._carry_storage_profile_to_queue(queue_id)
+
         self.refresh_queue_parameters()
         self.selection_changed.emit()
+
+    def _carry_storage_profile_to_queue(self, queue_id: str) -> None:
+        storage_profile_id = (
+            config_file.get_setting("settings.storage_profile_id")
+            or self._carried_storage_profile_id
+        )
+        # Submitting with a storage profile the queue isn't associated with fails, so
+        # don't keep it until the new queue is known to have it.
+        set_setting("settings.storage_profile_id", "")
+        self._carried_storage_profile_id = storage_profile_id
+        farm_id = self._current_farm_id
+        if not (storage_profile_id and farm_id and queue_id):
+            self._task_runner.cancel("check_queue_storage_profile")
+            return
+
+        call_config = None
+        if self._config is not None:
+            call_config = ConfigParser()
+            call_config.read_dict(self._config)
+        self._task_runner.run(
+            operation_key="check_queue_storage_profile",
+            fn=self._queue_has_storage_profile,
+            on_success=self._on_queue_storage_profile_checked,
+            on_error=self._on_queue_storage_profile_check_error,
+            farm_id=farm_id,
+            queue_id=queue_id,
+            storage_profile_id=storage_profile_id,
+            region=self.region_for_farm(farm_id),
+            config=call_config,
+        )
+
+    def _queue_has_storage_profile(
+        self,
+        farm_id: str,
+        queue_id: str,
+        storage_profile_id: str,
+        region: Optional[str],
+        config: Optional[ConfigParser],
+    ) -> Tuple[str, str, str, bool]:
+        """Runs in a background thread."""
+        response = api.list_storage_profiles_for_queue(
+            config=config, region=region, farmId=farm_id, queueId=queue_id
+        )
+        associated = any(
+            item.get("storageProfileId") == storage_profile_id
+            for item in response.get("storageProfiles", [])
+        )
+        return farm_id, queue_id, storage_profile_id, associated
+
+    def _on_queue_storage_profile_checked(self, result: Tuple[str, str, str, bool]) -> None:
+        farm_id, queue_id, storage_profile_id, associated = result
+        # Settings can persist a different queue without going through select_queue.
+        persisted = (
+            config_file.get_setting("defaults.farm_id"),
+            config_file.get_setting("defaults.queue_id"),
+        )
+        still_selected = (
+            (farm_id, queue_id) == (self._current_farm_id, self._current_queue_id) == persisted
+        )
+        # Don't overwrite a profile the user picked in Settings while the check ran.
+        unchanged = not config_file.get_setting("settings.storage_profile_id")
+        if associated and still_selected and unchanged:
+            set_setting("settings.storage_profile_id", storage_profile_id)
+            self._carried_storage_profile_id = ""
+
+    def _on_queue_storage_profile_check_error(self, error: BaseException) -> None:
+        error_name = type(error).__name__
+        if "ResourceNotFoundException" in error_name or "AccessDeniedException" in error_name:
+            logger.debug(f"Could not check the queue's storage profiles: {error}")
+        else:
+            logger.warning(f"Could not check the queue's storage profiles: {error}")
 
     def select_storage_profile(self, storage_profile_id: str) -> None:
         """Persist a storage-profile selection.

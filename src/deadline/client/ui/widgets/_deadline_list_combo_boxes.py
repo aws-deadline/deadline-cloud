@@ -487,10 +487,21 @@ class DeadlineStorageProfileListComboBoxController(_DeadlineResourceListComboBox
     def _get_loading_signal(self) -> "SignalInstance":
         return self._controller.storage_profiles_loading
 
+    def set_config(self, config: ConfigParser) -> None:
+        """Like the base, but leaves the shared controller's config alone.
+
+        Fetches pass ``self.config`` explicitly, and the config dialog's copy holds
+        unsaved edits that must not leak into other windows' farm/queue fetches.
+        """
+        self.config = config
+        self._config_tracks_global = config is config_file.read_config()
+
     def _trigger_refresh(self) -> None:
         farm_id = config_file.get_setting("defaults.farm_id", config=self.config)
         queue_id = config_file.get_setting("defaults.queue_id", config=self.config)
-        self._controller.refresh_storage_profiles(farm_id=farm_id, queue_id=queue_id)
+        self._controller.refresh_storage_profiles(
+            farm_id=farm_id, queue_id=queue_id, config=self.config
+        )
 
     def _get_setting_name(self) -> str:
         return "settings.storage_profile_id"

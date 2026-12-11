@@ -9,6 +9,8 @@ values and assert the GUI reflects them.
 
 from __future__ import annotations
 
+import sys
+
 from helpers import ConfigDialog, cli_get, cli_set
 
 
@@ -34,6 +36,35 @@ class TestConfigGuiSettingsSections:
             assert app.tree_contains_text("(default)"), (
                 "'(default)' profile name not found anywhere in the auth status widget"
             )
+
+
+def _os_family() -> str:
+    if sys.platform.startswith("darwin"):
+        return "MACOS"
+    if sys.platform.startswith("win"):
+        return "WINDOWS"
+    return "LINUX"
+
+
+class TestStorageProfileSetting:
+    """The Farm settings group shows the configured storage profile."""
+
+    def test_configured_storage_profile_name_shown(self, deadline_env):
+        backend, env = deadline_env
+        farm_id = backend.create_farm(displayName="TestFarm")["farmId"]
+        queue_id = backend.create_queue(farmId=farm_id, displayName="TestQueue")["queueId"]
+        sp_id = backend.create_storage_profile(
+            farmId=farm_id,
+            queueId=queue_id,
+            displayName="TestStorageProfile",
+            osFamily=_os_family(),
+        )["storageProfileId"]
+        cli_set(env, "defaults.farm_id", farm_id)
+        cli_set(env, "defaults.queue_id", queue_id)
+        cli_set(env, "settings.storage_profile_id", sp_id)
+        with ConfigDialog.open(env=env) as app:
+            assert app.has_label("Storage profile")
+            assert app.wait_text("TestStorageProfile")
 
 
 class TestConflictResolutionSetting:

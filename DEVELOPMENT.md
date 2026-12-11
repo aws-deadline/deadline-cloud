@@ -220,6 +220,14 @@ UI tests are located under the `test/ui` directory of this repository. They laun
 hatch run ui:test
 ```
 
+### Running the GUI with mock data
+
+`scripts/demo_gui.py` runs the real GUI against the in-memory mock Deadline backend that the UI tests use, seeded with a demo farm and queues. It needs no AWS credentials and doesn't touch your `~/.deadline` or `~/.aws` config. Use it to try UI changes and to take screenshots for PRs; run it with `--help` for options.
+
+```bash
+hatch run python scripts/demo_gui.py
+```
+
 ## Changelog Guidelines
 
 When a new version of `deadline` is being released, we must prepare an update to our change log (`CHANGELOG.md`). This is a semi-automated process. GitHub actions prepares a pull request with an automatically generated draft of the changelog entry. Maintainers are responsible for reviewing the draft, making any necessary changes, and reviewing the changes in the pull request. Please consult in [CHANGELOG_GUIDELINES.md](./CHANGELOG_GUIDELINES.md) for the changelog guidelines. These guidelines ensure consistency in how we communicate changes to users and provide standards for:
