@@ -37,7 +37,7 @@ from deadline.job_attachments.exceptions import JobAttachmentsS3ClientError
 
 from ..mock_deadline_job_apis import (
     create_fake_job_list,
-    mock_get_job_for_set,
+    mock_batch_get_job_for_set,
     mock_search_jobs_for_set,
 )
 from ..shared_constants import (
@@ -285,7 +285,9 @@ class _SyncEnv:
         self.batch_get_task_calls = []
         jobs = list(self.jobs.values())
         self.deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, jobs)
-        self.deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, jobs)
+        self.deadline_mock.batch_get_job = mock_batch_get_job_for_set(
+            MOCK_FARM_ID, MOCK_QUEUE_ID, jobs
+        )
         self.deadline_mock.list_sessions.side_effect = self._list_sessions
         self.deadline_mock.list_session_actions.side_effect = self._list_session_actions
         self.deadline_mock.batch_get_task.side_effect = self._batch_get_task
