@@ -630,8 +630,9 @@ def _categorize_jobs_in_checkpoint(
         fetched_jobs, fetch_errors = _batch_get_jobs(deadline, farm_id, queue_id, job_ids_to_fetch)
         if fetch_errors:
             error = fetch_errors[min(fetch_errors)]
-            raise ClientError(
-                {"Error": {"Code": error.get("code"), "Message": error.get("message", "")}},
+            code = error.get("code", "")
+            raise deadline.exceptions.from_code(code)(
+                {"Error": {"Code": code, "Message": error.get("message") or error["jobId"]}},
                 "BatchGetJob",
             )
         for job_id in job_ids_to_fetch:
@@ -1691,13 +1692,17 @@ def _incremental_output_download(
         fmt.line(f"retrying {_plural(len(previously_failed_job_ids), 'previously failed job')}")
         jobs_not_found: set[str] = set()
         job_ids_to_fetch = sorted(previously_failed_job_ids - download_candidate_jobs.keys())
-        try:
-            fetched_jobs, fetch_errors = _batch_get_jobs(
-                deadline, farm_id, queue_id, job_ids_to_fetch
-            )
-        except Exception:
-            # Unexpected error — leave every job in the tracker to retry next run
-            fetched_jobs, fetch_errors = {}, {}
+        fetched_jobs: dict[str, dict[str, Any]] = {}
+        fetch_errors: dict[str, dict[str, Any]] = {}
+        for i in range(0, len(job_ids_to_fetch), 100):
+            try:
+                jobs, errors = _batch_get_jobs(
+                    deadline, farm_id, queue_id, job_ids_to_fetch[i : i + 100]
+                )
+                fetched_jobs.update(jobs)
+                fetch_errors.update(errors)
+            except Exception:
+                pass  # Unexpected error — leave these jobs in tracker to retry next run
         for job_id, job in fetched_jobs.items():
             injected_job = _datetimes_to_str(job)
             # Normalize the attachments/storageProfileId keys so downstream
