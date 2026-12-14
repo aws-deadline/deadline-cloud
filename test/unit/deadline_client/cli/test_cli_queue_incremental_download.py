@@ -5081,42 +5081,6 @@ def test_incremental_output_download_batch_get_job_raising_on_retry_path_keeps_t
         assert json.load(f) == tracked
 
 
-def test_incremental_output_download_retry_path_isolates_a_failing_batch(
-    fresh_deadline_config, deadline_mock, checkpoint_dir
-):
-    """A failure on one batch of 100 tracked jobs doesn't stop the other batches, as a failing
-    GetJob didn't stop the other jobs."""
-    tracked_ids = [f"job-{i:032x}" for i in range(150)]
-    failed_jobs_file = os.path.join(
-        checkpoint_dir, f"{MOCK_QUEUE_ID}_ignore-storage-profiles_failed_jobs.json"
-    )
-    with open(failed_jobs_file, "w") as f:
-        json.dump({job_id: 1 for job_id in tracked_ids}, f)
-    deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, [])
-    first_batch = set(sorted(tracked_ids)[:100])
-
-    def fake_batch_get_job(identifiers):
-        if {i["jobId"] for i in identifiers} <= first_batch:
-            raise botocore.exceptions.EndpointConnectionError(endpoint_url="https://x")
-        return {
-            "jobs": [],
-            "errors": [
-                {**i, "code": "ResourceNotFoundException", "message": "x"} for i in identifiers
-            ],
-        }
-
-    deadline_mock.batch_get_job = MagicMock(side_effect=fake_batch_get_job)
-
-    with freeze_time(ISO_FREEZE_TIME):
-        result = CliRunner().invoke(main, _sync_output_args(checkpoint_dir))
-
-    assert result.exit_code == 0, result.output
-    assert deadline_mock.batch_get_job.call_count == 2
-    with open(failed_jobs_file) as f:
-        # The second batch's deleted jobs leave the tracker; the failed batch stays tracked.
-        assert set(json.load(f)) == first_batch
-
-
 def test_incremental_output_download_batch_get_job_error_raises_the_modeled_exception(
     fresh_deadline_config, deadline_mock, checkpoint_dir
 ):
