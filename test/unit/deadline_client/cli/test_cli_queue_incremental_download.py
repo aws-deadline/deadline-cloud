@@ -3723,8 +3723,6 @@ def test_incremental_output_download_transient_batch_get_job_error_keeps_job_in_
     whole retry budget without a single download attempt.
     """
 
-    from deadline.client.cli._incremental_download import _BATCH_GET_JOB_MAX_ATTEMPTS
-
     throttled_job_id = "job-0123456789abcdefabcdefabcdefab04"
     unauthorized_job_id = "job-0123456789abcdefabcdefabcdefab05"
     failed_jobs_file = os.path.join(
@@ -3771,7 +3769,7 @@ def test_incremental_output_download_transient_batch_get_job_error_keeps_job_in_
     # the run still have output to fetch.
     assert result.exit_code == 0, result.output
     # The throttled job is retried within the run before it is left for the next run.
-    assert deadline_mock.batch_get_job.call_count == _BATCH_GET_JOB_MAX_ATTEMPTS
+    assert deadline_mock.batch_get_job.call_count == 3
     assert "retrying 2 previously failed jobs" in result.output, result.output
 
     with open(failed_jobs_file) as f:
@@ -4963,43 +4961,16 @@ def test_incremental_output_download_fetches_new_jobs_with_batch_get_job(
         for i in c.kwargs["identifiers"]
     }
     assert requested == {job["jobId"] for job in full_jobs}
-
     assert set(_read_checkpoint_jobs(checkpoint_dir)) == requested
 
 
-def test_incremental_output_download_drops_new_job_deleted_before_batch_get_job(
-    fresh_deadline_config, deadline_mock, checkpoint_dir
-):
-    """A job deleted between SearchJobs and BatchGetJob can't produce output, so the run
-    skips it instead of failing."""
-    search_results, full_jobs = _new_jobs_for_batch_get(3)
-    deleted_job_id = full_jobs[1]["jobId"]
-    deadline_mock.search_jobs = mock_search_jobs_for_set(
-        MOCK_FARM_ID, MOCK_QUEUE_ID, search_results
-    )
-    deadline_mock.batch_get_job = mock_batch_get_job_for_set(
-        MOCK_FARM_ID, MOCK_QUEUE_ID, [full_jobs[0], full_jobs[2]]
-    )
-
-    with freeze_time(ISO_FREEZE_TIME):
-        result = CliRunner().invoke(main, _sync_output_args(checkpoint_dir))
-
-    assert result.exit_code == 0, result.output
-    assert "job no longer exists" in result.output
-    assert "RETIRED" in result.output and "Job 1" in result.output
-    assert deleted_job_id in result.output
-    assert set(_read_checkpoint_jobs(checkpoint_dir)) == {
-        full_jobs[0]["jobId"],
-        full_jobs[2]["jobId"],
-    }
-
-
-@pytest.mark.parametrize("code", ["AccessDeniedException", "ValidationException"])
+@pytest.mark.parametrize(
+    "code", ["ResourceNotFoundException", "AccessDeniedException", "ValidationException"]
+)
 def test_incremental_output_download_batch_get_job_error_fails_the_run(
     fresh_deadline_config, deadline_mock, checkpoint_dir, code
 ):
-    """A per-job error other than not-found fails the run, so the job is fetched again next
-    run rather than tracked without its attachments."""
+    """A per-job error fails the run and saves no checkpoint, as a GetJob error did."""
     search_results, full_jobs = _new_jobs_for_batch_get(2)
     deadline_mock.search_jobs = mock_search_jobs_for_set(
         MOCK_FARM_ID, MOCK_QUEUE_ID, search_results
@@ -5021,34 +4992,12 @@ def test_incremental_output_download_batch_get_job_error_fails_the_run(
         result = CliRunner().invoke(main, _sync_output_args(checkpoint_dir))
 
     assert result.exit_code != 0, result.output
-    assert f"BatchGetJob could not get 1 job, for example {failing_job_id}" in result.output
-    assert f"{code}: service says no" in result.output
+    assert f"({code}) when calling the BatchGetJob operation: service says no" in result.output
     assert not os.path.exists(
         os.path.join(
             checkpoint_dir, f"{MOCK_QUEUE_ID}_ignore-storage-profiles_download_checkpoint.json"
         )
     )
-
-
-def test_fetch_job_attachments_fails_on_a_job_missing_from_the_response():
-    """A job in neither "jobs" nor "errors" would otherwise reach categorization without
-    attachments and raise a KeyError."""
-    from deadline.client.cli._incremental_download import _fetch_job_attachments
-    from deadline.client.exceptions import DeadlineOperationError
-
-    client = MagicMock()
-    client.batch_get_job.return_value = {"jobs": [], "errors": []}
-    with pytest.raises(DeadlineOperationError, match="MissingFromResponse"):
-        _fetch_job_attachments(client, MOCK_FARM_ID, MOCK_QUEUE_ID, [{"jobId": MOCK_JOB_ID}])
-
-
-def test_fetch_job_attachments_skips_jobs_that_already_have_them():
-    from deadline.client.cli._incremental_download import _fetch_job_attachments
-
-    client = MagicMock()
-    jobs = [{"jobId": MOCK_JOB_ID, "attachments": None, "storageProfileId": None}]
-    assert _fetch_job_attachments(client, MOCK_FARM_ID, MOCK_QUEUE_ID, jobs) == set()
-    client.batch_get_job.assert_not_called()
 
 
 def test_batch_get_jobs_returns_jobs_in_the_get_job_shape():
@@ -5065,6 +5014,38 @@ def test_batch_get_jobs_returns_jobs_in_the_get_job_shape():
     assert errors["job-gone"]["code"] == "ResourceNotFoundException"
 
 
+def test_batch_get_jobs_reports_a_job_missing_from_the_response():
+    """A job in neither "jobs" nor "errors" is reported as an error, so categorization never
+    tracks it without its attachments."""
+    from deadline.client.cli._incremental_download import _batch_get_jobs
+
+    client = MagicMock()
+    client.batch_get_job.return_value = {"jobs": [], "errors": []}
+    jobs, errors = _batch_get_jobs(client, MOCK_FARM_ID, MOCK_QUEUE_ID, [MOCK_JOB_ID])
+    assert jobs == {}
+    assert errors[MOCK_JOB_ID]["code"] == "MissingFromResponse"
+
+
+def test_batch_get_jobs_retries_a_transient_throttle():
+    from deadline.client.cli._incremental_download import _batch_get_jobs
+
+    identifier = {"farmId": MOCK_FARM_ID, "queueId": MOCK_QUEUE_ID, "jobId": MOCK_JOB_ID}
+    responses = iter(
+        [
+            {"jobs": [], "errors": [{**identifier, "code": "ThrottlingException", "message": "x"}]},
+            {"jobs": [{**identifier, "attachments": None}]},
+        ]
+    )
+    client = MagicMock()
+    client.batch_get_job.side_effect = lambda identifiers: next(responses)
+    with patch("time.sleep"):
+        jobs, errors = _batch_get_jobs(client, MOCK_FARM_ID, MOCK_QUEUE_ID, [MOCK_JOB_ID])
+    assert jobs == {MOCK_JOB_ID: {"jobId": MOCK_JOB_ID, "attachments": None}}
+    assert errors == {}
+    first, second = (c.kwargs["identifiers"] for c in client.batch_get_job.call_args_list)
+    assert first == second == [identifier]
+
+
 @pytest.mark.parametrize(
     "error",
     [
@@ -5072,13 +5053,14 @@ def test_batch_get_jobs_returns_jobs_in_the_get_job_shape():
             {"Error": {"Code": "ThrottlingException", "Message": "slow down"}}, "BatchGetJob"
         ),
         botocore.exceptions.EndpointConnectionError(endpoint_url="https://deadline.example"),
+        RuntimeError("unexpected"),
     ],
 )
 def test_incremental_output_download_batch_get_job_raising_on_retry_path_keeps_tracker(
     fresh_deadline_config, deadline_mock, checkpoint_dir, error
 ):
-    """A whole-call failure while re-fetching tracked jobs warns and leaves every job tracked
-    at its count, so the run still downloads everything else."""
+    """Any failure while re-fetching tracked jobs leaves every job tracked at its count, and
+    the run still succeeds, as with GetJob."""
     tracked = {"job-0123456789abcdefabcdefabcdefab06": 1, "job-0123456789abcdefabcdefabcdefab07": 3}
     failed_jobs_file = os.path.join(
         checkpoint_dir, f"{MOCK_QUEUE_ID}_ignore-storage-profiles_failed_jobs.json"
@@ -5092,54 +5074,5 @@ def test_incremental_output_download_batch_get_job_raising_on_retry_path_keeps_t
         result = CliRunner().invoke(main, _sync_output_args(checkpoint_dir))
 
     assert result.exit_code == 0, result.output
-    assert "could not fetch previously failed jobs, retrying next run" in result.output
     with open(failed_jobs_file) as f:
         assert json.load(f) == tracked
-
-
-def test_fetch_job_attachments_retries_throttled_items_then_fails_the_run():
-    """Per-item throttles are retried with backoff; one that never clears fails the run
-    instead of tracking the job without its attachments."""
-    from deadline.client.cli._incremental_download import (
-        _BATCH_GET_JOB_MAX_ATTEMPTS,
-        _fetch_job_attachments,
-    )
-    from deadline.client.exceptions import DeadlineOperationError
-
-    client = MagicMock()
-    client.batch_get_job.side_effect = lambda identifiers: {
-        "jobs": [],
-        "errors": [
-            {**i, "code": "ThrottlingException", "message": "slow down"} for i in identifiers
-        ],
-    }
-    sleeps: list[float] = []
-    with (
-        patch("time.sleep", sleeps.append),
-        pytest.raises(
-            DeadlineOperationError, match="ExhaustedRetries: still failing after retries"
-        ),
-    ):
-        _fetch_job_attachments(client, MOCK_FARM_ID, MOCK_QUEUE_ID, [{"jobId": MOCK_JOB_ID}])
-    assert client.batch_get_job.call_count == _BATCH_GET_JOB_MAX_ATTEMPTS
-    assert len(sleeps) == _BATCH_GET_JOB_MAX_ATTEMPTS - 1
-
-
-def test_fetch_job_attachments_recovers_from_a_transient_throttle():
-    from deadline.client.cli._incremental_download import _fetch_job_attachments
-
-    identifier = {"farmId": MOCK_FARM_ID, "queueId": MOCK_QUEUE_ID, "jobId": MOCK_JOB_ID}
-    responses = iter(
-        [
-            {"jobs": [], "errors": [{**identifier, "code": "ThrottlingException", "message": "x"}]},
-            {"jobs": [{**identifier, "attachments": None, "storageProfileId": None}]},
-        ]
-    )
-    client = MagicMock()
-    client.batch_get_job.side_effect = lambda identifiers: next(responses)
-    jobs = [{"jobId": MOCK_JOB_ID}]
-    with patch("time.sleep"):
-        assert _fetch_job_attachments(client, MOCK_FARM_ID, MOCK_QUEUE_ID, jobs) == set()
-    assert jobs[0]["attachments"] is None
-    first, second = (c.kwargs["identifiers"] for c in client.batch_get_job.call_args_list)
-    assert first == second == [identifier]
