@@ -17,23 +17,47 @@ from typing import Optional
 
 _PYTHON_VERSION_REGEX = re.compile(r"Python (\d+)\.(\d+)\.(\d+)")
 
-# Used to specify a path relative to package's .dist-info directory
-# containing the license text for cases where pip-licenses misses
-# it or finds the incorrect file.
-# This is especially useful for dual licensed packages where the actual license
-# text is in a different file.
-_LICENSE_PATH_OVERRIDES = {
-    "packaging": "licenses/LICENSE.APACHE",
+# pip-licenses reports each package's license files by name (its "LicenseFiles"
+# field), as listed in the package metadata. Files are sorted by name:
+# NOTICE* files are notice text, AUTHORS* files are skipped, and every other
+# file is license text. A package must end up with at most one license file and
+# one notice file. These overrides pick the file, by its pip-licenses name, for
+# packages that ship several license or notice files, such as dual licensed packages.
+_LICENSE_FILE_OVERRIDES = {
+    "packaging": "LICENSE.APACHE",
     # tzdata's top-level LICENSE is a copyright header that points at the full
     # Apache-2.0 text in licenses/LICENSE_APACHE, so the full text is the license
     # and the header is attributed as the notice.
-    "tzdata": "licenses/licenses/LICENSE_APACHE",
+    "tzdata": "licenses/LICENSE_APACHE",
 }
 
-# Same as _LICENSE_PATH_OVERRIDES but for notice files
-_NOTICE_PATH_OVERRIDES = {
-    "tzdata": "licenses/LICENSE",
+# Same as _LICENSE_FILE_OVERRIDES but for notice files
+_NOTICE_FILE_OVERRIDES = {
+    "tzdata": "LICENSE",
 }
+
+_NOTICE_FILE_PREFIXES = ("NOTICE",)
+_SKIPPED_FILE_PREFIXES = ("AUTHORS",)
+
+# Run with the target venv's interpreter. Reads {name: [license file names]} as
+# JSON on stdin and writes {name: {file name: text}}. Since PEP 639, license files
+# live under .dist-info/licenses/; older wheels put them at the .dist-info root.
+_READ_LICENSE_FILES_SCRIPT = """
+import importlib.metadata, json, sys
+out = {}
+for name, files in json.load(sys.stdin).items():
+    dist = importlib.metadata.distribution(name)
+    texts = {}
+    for f in files:
+        text = dist.read_text("licenses/" + f)
+        if text is None:
+            text = dist.read_text(f)
+        if text is None:
+            raise RuntimeError(f"Could not read license file {f} for package {name}")
+        texts[f] = text
+    out[name] = texts
+json.dump(out, sys.stdout)
+"""
 
 # SPDX Identifier Strings
 _APACHE_2_0 = "Apache-2.0"
@@ -418,7 +442,7 @@ class _PackageLicenseInfo:
     url: Optional[str]
     license: Optional[str]
 
-    def __init__(self, venv: Path, pip_license_info: dict[str, str]):
+    def __init__(self, pip_license_info: dict[str, str]):
         name = pip_license_info["Name"]
         version = pip_license_info["Version"]
         url = pip_license_info["URL"]
@@ -444,43 +468,17 @@ class _PackageLicenseInfo:
         else:
             self.license = license
 
-        discovered_license_text = pip_license_info["LicenseText"]
-        discovered_notice_text = pip_license_info["NoticeText"]
+        license_text = pip_license_info["LicenseText"]
+        notice_text = pip_license_info["NoticeText"]
 
-        license_text_override = self._get_license_text_override(venv)
-        notice_text_override = self._get_notice_text_override(venv)
-
-        if license_text_override is not None:
-            self.license_text = license_text_override
-        elif discovered_license_text == "UNKNOWN" and name not in _EXPECTED_MISSING_LICENSE:
+        if license_text == "UNKNOWN" and name not in _EXPECTED_MISSING_LICENSE:
             raise RuntimeError(f"Package {name} missing license text")
-        else:
-            self.license_text = discovered_license_text
+        self.license_text = license_text
 
-        if notice_text_override is not None:
-            self.notice_text = notice_text_override
-        elif discovered_notice_text == "UNKNOWN":
+        if notice_text == "UNKNOWN":
             self.notice_text = None
         else:
-            self.notice_text = discovered_notice_text
-
-    def _get_license_text_override(self, venv: Path) -> Optional[str]:
-        if self.name not in _LICENSE_PATH_OVERRIDES:
-            return None
-        dist_info_path = self._get_dist_info_path(venv)
-        if not dist_info_path.is_dir():
-            raise RuntimeError(f".dist-info path for {self.name} does not exist")
-        with open(dist_info_path / _LICENSE_PATH_OVERRIDES[self.name], "r", encoding="utf8") as f:
-            return f.read()
-
-    def _get_notice_text_override(self, venv: Path) -> Optional[str]:
-        if self.name not in _NOTICE_PATH_OVERRIDES:
-            return None
-        dist_info_path = self._get_dist_info_path(venv)
-        if not dist_info_path.is_dir():
-            raise RuntimeError(f".dist-info path for {self.name} does not exist")
-        with open(dist_info_path / _NOTICE_PATH_OVERRIDES[self.name], "r", encoding="utf8") as f:
-            return f.read()
+            self.notice_text = notice_text
 
     def check_against_attributions_allow_list(self) -> None:
         if self.name not in _ATTRIBUTIONS_ALLOW_LIST:
@@ -531,18 +529,6 @@ class _PackageLicenseInfo:
             return _get_sha256(self.notice_text)
         return None
 
-    def _get_dist_info_path(self, venv: Path) -> Path:
-        if platform.system() == "Windows":
-            return venv / "Lib" / "site-packages" / f"{self.name}-{self.version}.dist-info"
-        else:
-            return (
-                venv
-                / "lib"
-                / f"python{_get_desired_python_version()}"
-                / "site-packages"
-                / f"{self.name}-{self.version}.dist-info"
-            )
-
 
 _ALL_PLATFORMS = ["Darwin", "Linux", "Windows"]
 
@@ -561,6 +547,91 @@ _PACKAGE_PLATFORMS: dict[str, set[str]] = {}
 for _plat, _pkgs in _PLATFORM_CONDITIONAL_PACKAGES.items():
     for _pkg in _pkgs:
         _PACKAGE_PLATFORMS.setdefault(_pkg, set()).add(_plat)
+
+
+def _get_license_file_names(package: dict) -> list[str]:
+    files = package["LicenseFiles"]
+    if files == "UNKNOWN":
+        return []
+    if not isinstance(files, list):
+        raise RuntimeError(
+            f"Expected a list of license files from pip-licenses for {package['Name']}, got {files!r}"
+        )
+    return files
+
+
+def _select_license_files(name: str, files: list[str]) -> tuple[list[str], Optional[str]]:
+    """
+    Sorts a package's license files into license and notice files. Returns the
+    license files (at most one, unless the package is in _EXPECTED_MISSING_LICENSE)
+    and the notice file, if any.
+    """
+
+    def has_prefix(f: str, prefixes: tuple[str, ...]) -> bool:
+        return Path(f).name.upper().startswith(prefixes)
+
+    for override in (_LICENSE_FILE_OVERRIDES, _NOTICE_FILE_OVERRIDES):
+        if name in override and override[name] not in files:
+            raise RuntimeError(
+                f"Override file {override[name]} for package {name} is not one of its license files {files}"
+            )
+
+    if name in _NOTICE_FILE_OVERRIDES:
+        notice_file: Optional[str] = _NOTICE_FILE_OVERRIDES[name]
+    else:
+        notice_files = [f for f in files if has_prefix(f, _NOTICE_FILE_PREFIXES)]
+        if len(notice_files) > 1:
+            raise RuntimeError(
+                f"Package {name} has several notice files {notice_files}. Pick one in _NOTICE_FILE_OVERRIDES."
+            )
+        notice_file = notice_files[0] if notice_files else None
+
+    if name in _LICENSE_FILE_OVERRIDES:
+        return [_LICENSE_FILE_OVERRIDES[name]], notice_file
+
+    license_files = [
+        f
+        for f in files
+        if f != notice_file
+        and not has_prefix(f, _NOTICE_FILE_PREFIXES)
+        and not has_prefix(f, _SKIPPED_FILE_PREFIXES)
+    ]
+    if len(license_files) > 1 and name not in _EXPECTED_MISSING_LICENSE:
+        raise RuntimeError(
+            f"Package {name} has several license files {license_files}. Pick one in _LICENSE_FILE_OVERRIDES."
+        )
+    return license_files, notice_file
+
+
+def _add_license_texts(pip_licenses_parsed: list[dict], python_path: Path) -> None:
+    """
+    Sets "LicenseText" and "NoticeText" on each pip-licenses entry, to the text
+    of the selected file or "UNKNOWN". The files are read with the target venv's
+    interpreter, since pip-licenses reports their names but not reliably their text.
+    """
+    selected = {
+        package["Name"]: _select_license_files(package["Name"], _get_license_file_names(package))
+        for package in pip_licenses_parsed
+    }
+    to_read = {
+        name: [*license_files, *([notice_file] if notice_file else [])]
+        for name, (license_files, notice_file) in selected.items()
+    }
+    texts = json.loads(
+        subprocess.check_output(
+            [python_path, "-I", "-c", _READ_LICENSE_FILES_SCRIPT],
+            input=json.dumps(to_read),
+            text=True,
+            encoding="utf-8",
+        )
+    )
+    for package in pip_licenses_parsed:
+        name = package["Name"]
+        license_files, notice_file = selected[name]
+        package["LicenseText"] = (
+            "\n".join(texts[name][f] for f in license_files) if license_files else "UNKNOWN"
+        )
+        package["NoticeText"] = texts[name][notice_file] if notice_file else "UNKNOWN"
 
 
 def _get_license_info(python_interpreter: PythonInstall, dev: bool) -> list[_PackageLicenseInfo]:
@@ -595,9 +666,8 @@ def _get_license_info(python_interpreter: PythonInstall, dev: bool) -> list[_Pac
             [
                 "pip-licenses",
                 "--from=meta",
-                "--with-url",
-                "--with-license-file",
-                "--with-notice-file",
+                "--with-urls",
+                "--with-license-files",
                 "--format=json",
                 f"--python={python_path}",
             ],
@@ -605,6 +675,7 @@ def _get_license_info(python_interpreter: PythonInstall, dev: bool) -> list[_Pac
             encoding="utf-8",
         )
         pip_licenses_parsed = json.loads(pip_licenses_output)
+        _add_license_texts(pip_licenses_parsed, python_path)
 
         # Check for Unicode corruption
         for package in pip_licenses_parsed:
@@ -635,10 +706,7 @@ def _get_license_info(python_interpreter: PythonInstall, dev: bool) -> list[_Pac
                 )
 
         return [
-            _PackageLicenseInfo(
-                venv,
-                pip_license_info,
-            )
+            _PackageLicenseInfo(pip_license_info)
             for pip_license_info in pip_licenses_parsed
             if pip_license_info["Name"] not in _BUNDLED_OWN_PACKAGES
             and pip_license_info["Name"].replace("-", "_") not in _BUNDLED_OWN_PACKAGES

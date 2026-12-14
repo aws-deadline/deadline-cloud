@@ -61,6 +61,14 @@ OS you're running on.
   when assembling the output.
 - **`_EXPECTED_MISSING_LICENSE`** — Packages where pip-licenses won't find a license file
   (e.g., pywin32). These must have entries in `_ADDITIONAL_ATTRIBUTIONS`.
+- **`_LICENSE_FILE_OVERRIDES` / `_NOTICE_FILE_OVERRIDES`** — pip-licenses lists each
+  package's license files by name, and `cli.py` reads them from the package's `.dist-info`.
+  `NOTICE*` files are notice text, `AUTHORS*` files are skipped, and any other file is license
+  text. A package that ships more than one license file (e.g., a dual licensed package) or more
+  than one notice file needs an override naming the file to attribute.
+
+The hatch `attributions` environment installs its dependencies from
+`requirements-attributions.txt` at the repository root.
 
 ### Qt / PySide6 / Shiboken6 Structure
 
@@ -145,4 +153,3 @@ under `deadline-cloud/`.
 | `merge_versions.py`           | Merges version info for installer metadata          |
 | `additional/`                 | Manually maintained license text files              |
 | `approved_text/`              | Golden files per platform                           |
-| `requirements.txt`            | Dependencies for the attributions hatch environment |
