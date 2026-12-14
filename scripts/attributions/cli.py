@@ -24,10 +24,16 @@ _PYTHON_VERSION_REGEX = re.compile(r"Python (\d+)\.(\d+)\.(\d+)")
 # text is in a different file.
 _LICENSE_PATH_OVERRIDES = {
     "packaging": "licenses/LICENSE.APACHE",
+    # tzdata's top-level LICENSE is a copyright header that points at the full
+    # Apache-2.0 text in licenses/LICENSE_APACHE, so the full text is the license
+    # and the header is attributed as the notice.
+    "tzdata": "licenses/licenses/LICENSE_APACHE",
 }
 
 # Same as _LICENSE_PATH_OVERRIDES but for notice files
-_NOTICE_PATH_OVERRIDES = {}
+_NOTICE_PATH_OVERRIDES = {
+    "tzdata": "licenses/LICENSE",
+}
 
 # SPDX Identifier Strings
 _APACHE_2_0 = "Apache-2.0"
@@ -100,6 +106,11 @@ _ATTRIBUTIONS_ALLOW_LIST = {
     "typing_extensions": {
         "license_sha256": "3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf",
         "spdx": _PSF_2_0,
+    },
+    "tzdata": {
+        "license_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+        "notice_sha256": "df58f69ea88683035d720b5375bcef0cf5aeaa98a1d098d572e0992c378deb46",
+        "spdx": _APACHE_2_0,
     },
     "urllib3": {
         "license_sha256": "130e3a64d5fdd5d096a752694634a7d9df284469de86e5732100268041e3d686",
