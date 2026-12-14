@@ -1,3 +1,7 @@
+## 0.61.1 (2026-12-14)
+
+### Features
+* The storage profile selector is now in the Settings dialog's "Farm settings" group instead of the submitter's Shared job settings tab, since a storage profile describes your workstation's file system layout. The selector always appears and lists the default queue's storage profiles for your OS. If the queue has none, the list is empty. Your choice is saved when you click OK or Apply. (#1462)
 ## 0.61.0 (2026-12-03)
 
 ### Bug Fixes
