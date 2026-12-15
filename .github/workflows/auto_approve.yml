@@ -18,7 +18,7 @@ permissions: {}
 
 jobs:
   auto-approve:
-    uses: aws-deadline/.github/.github/workflows/reusable_auto_approve.yml@mainline
+    uses: aws-deadline/.github/.github/workflows/reusable_auto_approve.yml@feat/reusable-auto-approve
     # The ceiling for the called workflow, whose jobs each declare only what
     # they need.
     permissions:
