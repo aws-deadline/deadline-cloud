@@ -24,3 +24,4 @@ jobs:
     permissions:
       contents: write # enable auto-merge
       pull-requests: write # approve the PR
+      issues: read # read the PR timeline

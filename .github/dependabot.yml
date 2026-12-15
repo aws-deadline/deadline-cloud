@@ -10,6 +10,11 @@ updates:
     directory: "/" # Location of package manifests
     schedule:
       interval: "daily"
+    # Wait before proposing a new release, so a hijacked release is more
+    # likely to be yanked before it can auto-merge. Security updates are not
+    # delayed.
+    cooldown:
+      default-days: 7
     # requirements-installer.txt pins dependencies (e.g. pyinstaller,
     # PySide6-Essentials) that we manage deliberately and are particular about,
     # so exclude the whole file from automatic updates. Dependabot still
@@ -31,6 +36,11 @@ updates:
     directory: "/" # Location of package manifests
     schedule:
       interval: "daily"
+    # Wait before proposing a new release, so a hijacked release is more
+    # likely to be yanked before it can auto-merge. Security updates are not
+    # delayed.
+    cooldown:
+      default-days: 7
     # Combine all minor and patch bumps into a single PR. Major bumps do not
     # match this group and so each get their own individual PR.
     groups:
