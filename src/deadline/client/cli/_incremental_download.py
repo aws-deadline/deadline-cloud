@@ -200,7 +200,7 @@ class _FailedJobsTracker:
     """Persists per-job download failure counts so the global timestamp can advance freely.
 
     When a job fails to download, it is tracked here instead of freezing the checkpoint
-    timestamp. On the next run, failed jobs are fetched individually via GetJob and merged
+    timestamp. On the next run, failed jobs are fetched with BatchGetJob and merged
     into the download candidates. After _MAX_FAILED_JOB_RETRIES attempts, the job is
     abandoned and a warning is logged.
     """
@@ -430,6 +430,33 @@ class CategorizedJobIds:
     attachments_free: set[str] = set()
 
 
+def _batch_get_jobs(
+    deadline: BaseClient, farm_id: str, queue_id: str, job_ids: list[str]
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Gets jobs with deadline:BatchGetJob, 100 per call.
+
+    Returns ``(jobs, errors)``, both keyed by job id. Jobs have the deadline:GetJob shape, and
+    ``errors`` holds the BatchGetJob error entry for each job that wasn't returned.
+    """
+    jobs, errors = batch_get(
+        deadline=deadline,
+        operation="batch_get_job",
+        identifiers=[
+            {"farmId": farm_id, "queueId": queue_id, "jobId": job_id} for job_id in job_ids
+        ],
+        key_fn=lambda item: item["jobId"],
+        items_field="jobs",
+        id_fields=("farmId", "queueId", "jobId"),
+    )
+    for job in jobs.values():
+        job.pop("farmId", None)
+        job.pop("queueId", None)
+    errors_by_job = {error["jobId"]: error for error in errors if "jobId" in error}
+    for job_id in set(job_ids) - jobs.keys() - errors_by_job.keys():
+        errors_by_job[job_id] = {"jobId": job_id, "code": "MissingFromResponse", "message": ""}
+    return jobs, errors_by_job
+
+
 def _categorize_jobs_in_checkpoint(
     boto3_session: boto3.Session,
     farm_id: str,
@@ -444,7 +471,7 @@ def _categorize_jobs_in_checkpoint(
     Categorizes the provided download candidate jobs by id into a CategorizedJobIds object,
     updating the jobs within download_candidate_jobs where necessary.
 
-    * Calls boto3 deadline.get_job() to get job attachments manifest information and storage profile id if it is not stored yet.
+    * Calls deadline:BatchGetJob to get job attachments manifest information and storage profile id if it is not stored yet.
 
     Args:
         boto3_session: The boto3.Session for accessing AWS.
@@ -485,8 +512,8 @@ def _categorize_jobs_in_checkpoint(
     completed_job_ids = set()
 
     # Copy the job attachments manifest data and storage profile id from the checkpoint to the new job objects. This data
-    # is not returned by deadline:SearchJobs, so we need to call deadline:GetJob on every job to retrieve it. This data
-    # on a job don't change, so after the call to deadline:GetJob we can cache it indefinitely.
+    # is not returned by deadline:SearchJobs, so we need to call deadline:BatchGetJob on every job to retrieve it. This data
+    # on a job don't change, so after the call to deadline:BatchGetJob we can cache it indefinitely.
     for job_id in updated_job_ids:
         ip_job = checkpoint_jobs[job_id]
         dc_job = download_candidate_jobs[job_id]
@@ -593,17 +620,29 @@ def _categorize_jobs_in_checkpoint(
             completed_job_ids.add(job_id)
     updated_job_ids.difference_update(completed_job_ids)
 
+    # Call deadline:BatchGetJob to retrieve attachments manifest information, unless the candidate
+    # already carries it. Retried failed jobs are injected upstream, so their attachments are
+    # already present — re-fetching here would be a redundant API call.
+    job_ids_to_fetch = sorted(
+        job_id for job_id in new_job_ids if "attachments" not in download_candidate_jobs[job_id]
+    )
+    if job_ids_to_fetch:
+        fetched_jobs, fetch_errors = _batch_get_jobs(deadline, farm_id, queue_id, job_ids_to_fetch)
+        if fetch_errors:
+            error = fetch_errors[min(fetch_errors)]
+            code = error.get("code", "")
+            raise deadline.exceptions.from_code(code)(
+                {"Error": {"Code": code, "Message": error.get("message") or error["jobId"]}},
+                "BatchGetJob",
+            )
+        for job_id in job_ids_to_fetch:
+            dc_job = download_candidate_jobs[job_id]
+            dc_job["attachments"] = fetched_jobs[job_id].get("attachments")
+            dc_job["storageProfileId"] = fetched_jobs[job_id].get("storageProfileId")
+
     # Process all the jobs that are new
     for job_id in new_job_ids:
         dc_job = download_candidate_jobs[job_id]
-
-        # Call deadline:GetJob to retrieve attachments manifest information, unless the candidate
-        # already carries it. Retried failed jobs are injected via GetJob upstream, so their
-        # attachments are already present — re-fetching here would be a redundant API call.
-        if "attachments" not in dc_job:
-            job = deadline.get_job(jobId=job_id, queueId=queue_id, farmId=farm_id)
-            dc_job["attachments"] = job.get("attachments")
-            dc_job["storageProfileId"] = job.get("storageProfileId")
         dc_succeeded_task_count = dc_job["taskRunStatusCounts"]["SUCCEEDED"]
         dc_total_task_count = sum(value for _, value in dc_job["taskRunStatusCounts"].items())
 
@@ -629,7 +668,7 @@ def _categorize_jobs_in_checkpoint(
         entries.entry_detail(job_id)
         if dc_job["attachments"] is None:
             # If the job does not use job attachments, save a minimal placeholder to avoid
-            # repeatedly calling deadline:GetJob.
+            # repeatedly calling deadline:BatchGetJob.
             download_candidate_jobs[job_id] = dc_job = {
                 "jobId": job_id,
                 "name": dc_job["name"],
@@ -1652,23 +1691,26 @@ def _incremental_output_download(
     if previously_failed_job_ids:
         fmt.line(f"retrying {_plural(len(previously_failed_job_ids), 'previously failed job')}")
         jobs_not_found: set[str] = set()
-        for job_id in previously_failed_job_ids:
-            if job_id not in download_candidate_jobs:
-                try:
-                    job = deadline.get_job(farmId=farm_id, queueId=queue_id, jobId=job_id)
-                    injected_job = _datetimes_to_str(job)
-                    # Normalize the attachments/storageProfileId keys so downstream
-                    # categorization can index them directly (and skip a redundant GetJob).
-                    injected_job.setdefault("attachments", job.get("attachments"))
-                    injected_job.setdefault("storageProfileId", job.get("storageProfileId"))
-                    download_candidate_jobs[job_id] = injected_job
-                except ClientError as e:
-                    if e.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
-                        # Job was deleted — remove from tracker to stop retrying
-                        jobs_not_found.add(job_id)
-                    # All other errors (throttling, network, auth) are transient — leave in tracker
-                except Exception:
-                    pass  # Unexpected error — leave in tracker to retry next run
+        job_ids_to_fetch = sorted(previously_failed_job_ids - download_candidate_jobs.keys())
+        try:
+            fetched_jobs, fetch_errors = _batch_get_jobs(
+                deadline, farm_id, queue_id, job_ids_to_fetch
+            )
+        except Exception:
+            # Unexpected error — leave every job in the tracker to retry next run
+            fetched_jobs, fetch_errors = {}, {}
+        for job_id, job in fetched_jobs.items():
+            injected_job = _datetimes_to_str(job)
+            # Normalize the attachments/storageProfileId keys so downstream
+            # categorization can index them directly (and skip a redundant BatchGetJob).
+            injected_job.setdefault("attachments", job.get("attachments"))
+            injected_job.setdefault("storageProfileId", job.get("storageProfileId"))
+            download_candidate_jobs[job_id] = injected_job
+        for job_id, error in fetch_errors.items():
+            if error.get("code") == "ResourceNotFoundException":
+                # Job was deleted — remove from tracker to stop retrying
+                jobs_not_found.add(job_id)
+            # All other errors (throttling, network, auth) are transient — leave in tracker
         if jobs_not_found:
             failed_jobs_tracker.record_successes(jobs_not_found)
             if not dry_run:

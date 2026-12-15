@@ -6,6 +6,7 @@ Tests for the CLI queue incremental output download command.
 
 import json
 import os
+import botocore.exceptions
 import pytest
 from unittest.mock import patch, MagicMock
 from datetime import datetime, timedelta, timezone
@@ -31,7 +32,7 @@ from ..shared_constants import (
 from ..mock_deadline_job_apis import (
     mock_search_jobs_for_set,
     create_fake_job_list,
-    mock_get_job_for_set,
+    mock_batch_get_job_for_set,
 )
 from deadline.job_attachments._incremental_downloads.incremental_download_state import (
     EVENTUAL_CONSISTENCY_MAX_SECONDS,
@@ -288,7 +289,7 @@ def _mock_unchanged_job(deadline_mock):
     }
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
     return mock_jobs
 
 
@@ -450,7 +451,7 @@ def test_incremental_output_download_json_mode_writes_nothing_to_stdout(
     }
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     runner = CliRunner()
     with freeze_time(ISO_FREEZE_TIME):
@@ -499,7 +500,7 @@ def test_incremental_output_download_bootstrap_and_completion(
     }
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     # RUN 1: Run the CLI command once to bootstrap the operation
     if storage_profile_id is None:
@@ -714,7 +715,7 @@ def test_incremental_output_download_storage_profile_path_mapping(
     mock_jobs[0]["storageProfileId"] = MOCK_STORAGE_PROFILE_ID
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     # Mock enough of get_storage_profile_for_queue two return two for mapping between them
     def mock_get_storage_profile_for_queue(farmId: str, queueId: str, storageProfileId: str):
@@ -853,7 +854,7 @@ def test_incremental_output_download_bootstrap_retire_job_without_attachments(
     }
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     # RUN 1: Run the CLI command once to bootstrap the operation
     runner = CliRunner()
@@ -995,7 +996,7 @@ def test_incremental_output_download_job_unchanged(
     }
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     # RUN 1: Run the CLI command once to bootstrap the operation
     runner = CliRunner()
@@ -1092,7 +1093,7 @@ def test_incremental_output_download_job_canceled(
     }
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     # RUN 1: Run the CLI command once to bootstrap the operation
     runner = CliRunner()
@@ -1198,7 +1199,7 @@ def test_incremental_output_download_job_completed_then_requeued(
     }
     mock_jobs[0]["endedAt"] = iso_freeze_time - timedelta(minutes=3)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     # RUN 1: Run the CLI command once to bootstrap the operation
     # We've set up the job and timestamps so it bootstraps as completed
@@ -1338,7 +1339,7 @@ def test_incremental_output_download_dry_run(fresh_deadline_config, deadline_moc
     }
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     # RUN 1: Run the CLI command once to bootstrap the operation
     runner = CliRunner()
@@ -1406,7 +1407,9 @@ def test_incremental_output_download_stats_telemetry(
     )
     del mock_job["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, [mock_job])
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, [mock_job])
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(
+        MOCK_FARM_ID, MOCK_QUEUE_ID, [mock_job]
+    )
 
     runner = CliRunner()
     with freeze_time(ISO_FREEZE_TIME):
@@ -1486,7 +1489,7 @@ def test_incremental_output_download_unmapped_paths_without_storage_profile(
     }
     mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     deadline_mock.list_sessions.return_value = {
         "sessions": [
@@ -1608,7 +1611,7 @@ def test_incremental_output_download_per_task_error_isolation(
     }
     mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     deadline_mock.list_sessions.return_value = {
         "sessions": [
@@ -1797,7 +1800,7 @@ def test_incremental_output_download_farm_failed_task_reaches_status_file(
     }
     mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     deadline_mock.list_sessions.return_value = {
         "sessions": [
@@ -1988,7 +1991,7 @@ def test_incremental_output_download_stale_farm_failed_cleared_when_task_later_s
     }
     mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
     deadline_mock.list_sessions.return_value = {
         "sessions": [
             {
@@ -2079,7 +2082,7 @@ def test_incremental_output_download_leftover_non_task_paths_are_downloaded(
     }
     mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     deadline_mock.list_sessions.return_value = {
         "sessions": [
@@ -2226,7 +2229,7 @@ def test_incremental_output_download_same_path_across_tasks_downloaded_once(
     }
     mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     deadline_mock.list_sessions.return_value = {
         "sessions": [
@@ -2389,7 +2392,7 @@ def test_incremental_output_download_shared_path_newest_wins_regardless_of_order
         }
         job["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     def sessions_for(job_id):
         return {
@@ -2565,7 +2568,7 @@ def test_incremental_output_download_deduped_job_inherits_winning_jobs_error(
         }
         job["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
     deadline_mock.list_sessions.return_value = {
         "sessions": [
             {
@@ -2808,7 +2811,9 @@ def _run_two_job_sync(deadline_mock, checkpoint_dir, env):
     ``env`` built for it, so the attribution path sees one manifest per job.
     """
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, env.mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, env.mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(
+        MOCK_FARM_ID, MOCK_QUEUE_ID, env.mock_jobs
+    )
     deadline_mock.list_sessions.return_value = {
         "sessions": [
             {
@@ -3072,17 +3077,16 @@ def test_incremental_output_download_per_job_counts_are_correctly_attributed(
     assert status["sync_metadata"]["last_run_status"] == "success", status["sync_metadata"]
 
 
-def test_incremental_output_download_retries_failed_job_via_get_job(
+def test_incremental_output_download_retries_failed_job_via_batch_get_job(
     fresh_deadline_config, deadline_mock, checkpoint_dir
 ):
     """A job tracked as previously-failed but outside the search_jobs window is re-fetched
-    individually via GetJob and injected into the download candidates.
+    via BatchGetJob and injected into the download candidates.
 
-    A second tracked job that no longer exists (GetJob → ResourceNotFoundException) is
+    A second tracked job that no longer exists (BatchGetJob → ResourceNotFoundException) is
     dropped from the tracker instead of being retried forever. A third tracked job that has
     hit the retry cap is suppressed even though it is returned by search_jobs.
     """
-    from botocore.exceptions import ClientError
     from deadline.client.cli._incremental_download import _MAX_FAILED_JOB_RETRIES
 
     retried_job_id = "job-0123456789abcdefabcdefabcdefab01"
@@ -3104,7 +3108,7 @@ def test_incremental_output_download_retries_failed_job_via_get_job(
         )
 
     # search_jobs returns only the abandoned job (in-window); the retried/deleted jobs are
-    # outside the window and only reachable via GetJob.
+    # outside the window and only reachable via BatchGetJob.
     abandoned_job = create_fake_job_list(1)[0]
     abandoned_job["jobId"] = abandoned_job_id
     abandoned_job["name"] = "Abandoned Job"
@@ -3124,18 +3128,10 @@ def test_incremental_output_download_retries_failed_job_via_get_job(
     retried_job["attachments"] = {"manifests": []}
     retried_job["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
 
-    def fake_get_job(farmId, queueId, jobId):
-        # Only the deleted job is gone; every other GetJob (retried job, plus any
-        # categorize-time lookups) resolves normally.
-        if jobId == deleted_job_id:
-            raise ClientError(
-                {"Error": {"Code": "ResourceNotFoundException", "Message": "gone"}}, "GetJob"
-            )
-        if jobId == retried_job_id:
-            return retried_job
-        return abandoned_job
-
-    deadline_mock.get_job.side_effect = fake_get_job
+    # Only the deleted job is gone; the retried job resolves normally.
+    deadline_mock.batch_get_job = MagicMock(
+        side_effect=mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, [retried_job])
+    )
 
     runner = CliRunner()
     with freeze_time(ISO_FREEZE_TIME):
@@ -3161,8 +3157,11 @@ def test_incremental_output_download_retries_failed_job_via_get_job(
     # fresh start. Without it (and with no checkpoint file) the run still bootstraps but
     # preserves the tracker, so the previously-failed jobs are retried.
     assert "retrying 2 previously failed jobs" in result.output, result.output
-    # The re-fetched job was pulled in via GetJob.
-    assert retried_job_id in [c.kwargs.get("jobId") for c in deadline_mock.get_job.call_args_list]
+    # Both tracked jobs outside the window are fetched in one BatchGetJob call.
+    deadline_mock.get_job.assert_not_called()
+    assert deadline_mock.batch_get_job.call_count == 1
+    requested = [i["jobId"] for i in deadline_mock.batch_get_job.call_args.kwargs["identifiers"]]
+    assert sorted(requested) == sorted([retried_job_id, deleted_job_id])
 
     # The abandoned job is suppressed even though search_jobs returned it in-window, so it
     # never reaches the status file as a download candidate.
@@ -3172,7 +3171,7 @@ def test_incremental_output_download_retries_failed_job_via_get_job(
             status = json.load(f)
         assert abandoned_job_id not in status["jobs"], status["jobs"]
 
-    # The deleted job was removed from the tracker (GetJob → ResourceNotFoundException), so
+    # The deleted job was removed from the tracker (ResourceNotFoundException), so
     # it stops being retried forever. The abandoned job's count is retained at the cap
     # rather than dropped, which is what keeps a timestamp-window rediscovery suppressed.
     with open(failed_jobs_file) as f:
@@ -3289,7 +3288,7 @@ def _run_manifest_plan(deadline_mock, checkpoint_dir, plans, downloader=None, fo
         job["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
 
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
     deadline_mock.list_sessions.return_value = {
         "sessions": [
             {
@@ -3712,7 +3711,7 @@ def test_incremental_output_download_status_file_shape_is_stable(
     assert bad_entry["tasks"][tasks[1]]["error_code"] == "PERMISSION_DENIED", bad_entry
 
 
-def test_incremental_output_download_transient_getjob_error_keeps_job_in_tracker(
+def test_incremental_output_download_transient_batch_get_job_error_keeps_job_in_tracker(
     fresh_deadline_config, deadline_mock, checkpoint_dir
 ):
     """A throttling or auth error while re-fetching a tracked job leaves it in the tracker.
@@ -3723,7 +3722,6 @@ def test_incremental_output_download_transient_getjob_error_keeps_job_in_tracker
     also not advance on a failure to even fetch the job, or a few throttles would burn the
     whole retry budget without a single download attempt.
     """
-    from botocore.exceptions import ClientError
 
     throttled_job_id = "job-0123456789abcdefabcdefabcdefab04"
     unauthorized_job_id = "job-0123456789abcdefabcdefabcdefab05"
@@ -3735,22 +3733,24 @@ def test_incremental_output_download_transient_getjob_error_keeps_job_in_tracker
 
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, [])
 
-    errors = {
-        throttled_job_id: ClientError(
-            {"Error": {"Code": "ThrottlingException", "Message": "slow down"}}, "GetJob"
-        ),
-        unauthorized_job_id: ClientError(
-            {"Error": {"Code": "AccessDeniedException", "Message": "denied"}}, "GetJob"
-        ),
+    error_codes = {
+        throttled_job_id: "ThrottlingException",
+        unauthorized_job_id: "AccessDeniedException",
     }
 
-    def fake_get_job(farmId, queueId, jobId):
-        raise errors[jobId]
+    def fake_batch_get_job(identifiers):
+        return {
+            "jobs": [],
+            "errors": [{**i, "code": error_codes[i["jobId"]], "message": "x"} for i in identifiers],
+        }
 
-    deadline_mock.get_job.side_effect = fake_get_job
+    deadline_mock.batch_get_job = MagicMock(side_effect=fake_batch_get_job)
 
     runner = CliRunner()
-    with freeze_time(ISO_FREEZE_TIME):
+    with (
+        freeze_time(ISO_FREEZE_TIME),
+        patch("deadline.client.cli._groups._batch_get._backoff_seconds", return_value=0),
+    ):
         result = runner.invoke(
             main,
             [
@@ -3771,6 +3771,8 @@ def test_incremental_output_download_transient_getjob_error_keeps_job_in_tracker
     # A control-plane error on the retry path must not fail the whole sync — the other jobs in
     # the run still have output to fetch.
     assert result.exit_code == 0, result.output
+    # The throttled job is retried within the run before it is left for the next run.
+    assert deadline_mock.batch_get_job.call_count == 3
     assert "retrying 2 previously failed jobs" in result.output, result.output
 
     with open(failed_jobs_file) as f:
@@ -3847,7 +3849,7 @@ def test_incremental_output_download_succeeded_task_with_no_output_is_not_a_fail
     mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
 
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
     deadline_mock.list_sessions.return_value = {
         "sessions": [
             {
@@ -3953,7 +3955,7 @@ def test_incremental_output_download_mixed_output_and_no_output_steps(
     mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
 
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
     deadline_mock.list_sessions.return_value = {
         "sessions": [
             {
@@ -4231,7 +4233,7 @@ def test_incremental_output_download_json_mode_emits_no_debug_lines(
     }
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     runner = CliRunner()
     with freeze_time(ISO_FREEZE_TIME):
@@ -4328,7 +4330,7 @@ def test_incremental_output_download_json_mode_with_real_s3_download(
     }
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     # One running session (no endedAt, so it passes the session threshold filter)
     # with two SUCCEEDED task-run session actions carrying output manifests.
@@ -4737,7 +4739,7 @@ def test_incremental_output_download_cross_os_path_mapping_with_per_task_attribu
     mock_jobs[0]["storageProfileId"] = MOCK_STORAGE_PROFILE_ID
     mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     def mock_get_storage_profile_for_queue(farmId, queueId, storageProfileId):
         if storageProfileId == MOCK_STORAGE_PROFILE_ID:
@@ -4913,3 +4915,186 @@ def test_update_checkpoint_jobs_list_keeps_each_jobs_own_session_ended_timestamp
         "job-late": late,
         "job-running": None,
     }
+
+
+def _new_jobs_for_batch_get(count):
+    """Returns (search_results, full_jobs): SearchJobs results lack attachments, as the real
+    API's do, so every job needs a fetch. Jobs have no attachments, so no sessions are read."""
+    full_jobs = create_fake_job_list(count)
+    for i, job in enumerate(full_jobs):
+        job["name"] = f"Job {i}"
+        job["taskRunStatus"] = "READY"
+        job["taskRunStatusCounts"] = {"SUCCEEDED": 1, "READY": 1}
+        del job["endedAt"]
+        job["attachments"] = None
+    search_results = [{k: v for k, v in job.items() if k != "attachments"} for job in full_jobs]
+    return search_results, full_jobs
+
+
+def _read_checkpoint_jobs(checkpoint_dir):
+    path = os.path.join(
+        checkpoint_dir, f"{MOCK_QUEUE_ID}_ignore-storage-profiles_download_checkpoint.json"
+    )
+    with open(path) as f:
+        return {entry["job"]["jobId"]: entry["job"] for entry in json.load(f)["jobs"]}
+
+
+def test_incremental_output_download_fetches_new_jobs_with_batch_get_job(
+    fresh_deadline_config, deadline_mock, checkpoint_dir
+):
+    """A bootstrap with 250 new jobs fetches them in 3 BatchGetJob calls, not 250 GetJob calls."""
+    search_results, full_jobs = _new_jobs_for_batch_get(250)
+    deadline_mock.search_jobs = mock_search_jobs_for_set(
+        MOCK_FARM_ID, MOCK_QUEUE_ID, search_results
+    )
+    deadline_mock.batch_get_job = MagicMock(
+        side_effect=mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, full_jobs)
+    )
+
+    with freeze_time(ISO_FREEZE_TIME):
+        result = CliRunner().invoke(main, _sync_output_args(checkpoint_dir))
+
+    assert result.exit_code == 0, result.output
+    deadline_mock.get_job.assert_not_called()
+    batch_sizes = [len(c.kwargs["identifiers"]) for c in deadline_mock.batch_get_job.call_args_list]
+    assert batch_sizes == [100, 100, 50]
+    requested = {
+        i["jobId"]
+        for c in deadline_mock.batch_get_job.call_args_list
+        for i in c.kwargs["identifiers"]
+    }
+    assert requested == {job["jobId"] for job in full_jobs}
+    assert set(_read_checkpoint_jobs(checkpoint_dir)) == requested
+
+
+@pytest.mark.parametrize(
+    "code", ["ResourceNotFoundException", "AccessDeniedException", "ValidationException"]
+)
+def test_incremental_output_download_batch_get_job_error_fails_the_run(
+    fresh_deadline_config, deadline_mock, checkpoint_dir, code
+):
+    """A per-job error fails the run and saves no checkpoint, as a GetJob error did."""
+    search_results, full_jobs = _new_jobs_for_batch_get(2)
+    deadline_mock.search_jobs = mock_search_jobs_for_set(
+        MOCK_FARM_ID, MOCK_QUEUE_ID, search_results
+    )
+    failing_job_id = full_jobs[0]["jobId"]
+    good = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, [full_jobs[1]])
+
+    def fake_batch_get_job(identifiers):
+        response = good([i for i in identifiers if i["jobId"] != failing_job_id])
+        response["errors"].append(
+            {"farmId": MOCK_FARM_ID, "queueId": MOCK_QUEUE_ID, "jobId": failing_job_id}
+            | {"code": code, "message": "service says no"}
+        )
+        return response
+
+    deadline_mock.batch_get_job = fake_batch_get_job
+
+    with freeze_time(ISO_FREEZE_TIME):
+        result = CliRunner().invoke(main, _sync_output_args(checkpoint_dir))
+
+    assert result.exit_code != 0, result.output
+    assert f"({code}) when calling the BatchGetJob operation: service says no" in result.output
+    assert not os.path.exists(
+        os.path.join(
+            checkpoint_dir, f"{MOCK_QUEUE_ID}_ignore-storage-profiles_download_checkpoint.json"
+        )
+    )
+
+
+def test_batch_get_jobs_returns_jobs_in_the_get_job_shape():
+    """BatchGetJob adds farmId/queueId to each job. Dropping them keeps checkpoint job dicts
+    the same as before, so an existing checkpoint doesn't show a spurious diff."""
+    from deadline.client.cli._incremental_download import _batch_get_jobs
+
+    client = MagicMock()
+    client.batch_get_job.side_effect = mock_batch_get_job_for_set(
+        MOCK_FARM_ID, MOCK_QUEUE_ID, [{"jobId": MOCK_JOB_ID, "name": "Mock Job"}]
+    )
+    jobs, errors = _batch_get_jobs(client, MOCK_FARM_ID, MOCK_QUEUE_ID, [MOCK_JOB_ID, "job-gone"])
+    assert jobs == {MOCK_JOB_ID: {"jobId": MOCK_JOB_ID, "name": "Mock Job"}}
+    assert errors["job-gone"]["code"] == "ResourceNotFoundException"
+
+
+def test_batch_get_jobs_reports_a_job_missing_from_the_response():
+    """A job in neither "jobs" nor "errors" is reported as an error, so categorization never
+    tracks it without its attachments."""
+    from deadline.client.cli._incremental_download import _batch_get_jobs
+
+    client = MagicMock()
+    client.batch_get_job.return_value = {"jobs": [], "errors": []}
+    jobs, errors = _batch_get_jobs(client, MOCK_FARM_ID, MOCK_QUEUE_ID, [MOCK_JOB_ID])
+    assert jobs == {}
+    assert errors[MOCK_JOB_ID]["code"] == "MissingFromResponse"
+
+
+def test_batch_get_jobs_retries_a_transient_throttle():
+    from deadline.client.cli._incremental_download import _batch_get_jobs
+
+    identifier = {"farmId": MOCK_FARM_ID, "queueId": MOCK_QUEUE_ID, "jobId": MOCK_JOB_ID}
+    responses = iter(
+        [
+            {"jobs": [], "errors": [{**identifier, "code": "ThrottlingException", "message": "x"}]},
+            {"jobs": [{**identifier, "attachments": None}]},
+        ]
+    )
+    client = MagicMock()
+    client.batch_get_job.side_effect = lambda identifiers: next(responses)
+    with patch("deadline.client.cli._groups._batch_get._backoff_seconds", return_value=0):
+        jobs, errors = _batch_get_jobs(client, MOCK_FARM_ID, MOCK_QUEUE_ID, [MOCK_JOB_ID])
+    assert jobs == {MOCK_JOB_ID: {"jobId": MOCK_JOB_ID, "attachments": None}}
+    assert errors == {}
+    first, second = (c.kwargs["identifiers"] for c in client.batch_get_job.call_args_list)
+    assert first == second == [identifier]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        botocore.exceptions.ClientError(
+            {"Error": {"Code": "ThrottlingException", "Message": "slow down"}}, "BatchGetJob"
+        ),
+        botocore.exceptions.EndpointConnectionError(endpoint_url="https://deadline.example"),
+        RuntimeError("unexpected"),
+    ],
+)
+def test_incremental_output_download_batch_get_job_raising_on_retry_path_keeps_tracker(
+    fresh_deadline_config, deadline_mock, checkpoint_dir, error
+):
+    """Any failure while re-fetching tracked jobs leaves every job tracked at its count, and
+    the run still succeeds, as with GetJob."""
+    tracked = {"job-0123456789abcdefabcdefabcdefab06": 1, "job-0123456789abcdefabcdefabcdefab07": 3}
+    failed_jobs_file = os.path.join(
+        checkpoint_dir, f"{MOCK_QUEUE_ID}_ignore-storage-profiles_failed_jobs.json"
+    )
+    with open(failed_jobs_file, "w") as f:
+        json.dump(tracked, f)
+    deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, [])
+    deadline_mock.batch_get_job = MagicMock(side_effect=error)
+
+    with freeze_time(ISO_FREEZE_TIME):
+        result = CliRunner().invoke(main, _sync_output_args(checkpoint_dir))
+
+    assert result.exit_code == 0, result.output
+    with open(failed_jobs_file) as f:
+        assert json.load(f) == tracked
+
+
+def test_incremental_output_download_batch_get_job_error_raises_the_modeled_exception(
+    fresh_deadline_config, deadline_mock, checkpoint_dir
+):
+    """Categorization raises the same botocore exception class GetJob raised for the code."""
+    search_results, _ = _new_jobs_for_batch_get(1)
+    deadline_mock.search_jobs = mock_search_jobs_for_set(
+        MOCK_FARM_ID, MOCK_QUEUE_ID, search_results
+    )
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, [])
+
+    with freeze_time(ISO_FREEZE_TIME):
+        result = CliRunner().invoke(main, _sync_output_args(checkpoint_dir))
+
+    assert result.exit_code != 0
+    assert (
+        "ResourceNotFoundException: An error occurred (ResourceNotFoundException)" in result.output
+    )
