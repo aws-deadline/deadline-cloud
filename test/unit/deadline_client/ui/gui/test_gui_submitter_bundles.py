@@ -60,9 +60,9 @@ def mock_auth_status(fresh_deadline_config):
 
     import deadline.client.ui.deadline_authentication_status as auth_module
 
-    auth_module._deadline_authentication_status = mock_instance
-    yield mock_instance
-    auth_module._deadline_authentication_status = None
+    # Dropping the real singleton would let Python's GC destroy it off the GUI thread.
+    with patch.object(auth_module, "_deadline_authentication_status", mock_instance):
+        yield mock_instance
 
 
 def _create_dialog(qtbot, mock_auth_status, *, name, bundle_dir, callback=None):

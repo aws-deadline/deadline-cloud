@@ -14,6 +14,7 @@ the HTTP mocks.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -170,7 +171,25 @@ def deadline_env(tmp_path: Path, moto_server: str, mock_backend) -> tuple:
 
 
 @pytest.fixture
-def seeded_farm_queue(deadline_env, s3_client) -> tuple:
+def empty_bucket(s3_client) -> None:
+    """Create the job attachments bucket if needed and empty it."""
+    with contextlib.suppress(s3_client.exceptions.BucketAlreadyOwnedByYou):
+        s3_client.create_bucket(
+            Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": REGION}
+        )
+    # Wipe any objects left over from a prior test on this xdist worker, so
+    # assertions on bucket contents observe only what the current test creates.
+    paginator = s3_client.get_paginator("list_objects_v2")
+    for page in paginator.paginate(Bucket=BUCKET):
+        if page.get("Contents"):
+            s3_client.delete_objects(
+                Bucket=BUCKET,
+                Delete={"Objects": [{"Key": o["Key"]} for o in page["Contents"]]},
+            )
+
+
+@pytest.fixture
+def seeded_farm_queue(deadline_env, empty_bucket) -> tuple:
     """
     One-shot fixture most tests want: seed a farm + queue wired to our S3
     bucket, create the bucket, configure CLI defaults for farm/queue, and
@@ -186,22 +205,6 @@ def seeded_farm_queue(deadline_env, s3_client) -> tuple:
         jobAttachmentSettings={"s3BucketName": BUCKET, "rootPrefix": ROOT_PREFIX},
     )
     queue_id = queue["queueId"]
-
-    try:
-        s3_client.create_bucket(
-            Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": REGION}
-        )
-    except s3_client.exceptions.BucketAlreadyOwnedByYou:
-        pass
-    # Wipe any objects left over from a prior test on this xdist worker, so
-    # assertions on bucket contents observe only what the current test creates.
-    paginator = s3_client.get_paginator("list_objects_v2")
-    for page in paginator.paginate(Bucket=BUCKET):
-        if page.get("Contents"):
-            s3_client.delete_objects(
-                Bucket=BUCKET,
-                Delete={"Objects": [{"Key": o["Key"]} for o in page["Contents"]]},
-            )
 
     configure_defaults(env, farm_id=farm_id, queue_id=queue_id)
     return backend, farm_id, queue_id, env

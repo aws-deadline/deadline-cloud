@@ -23,7 +23,6 @@ from botocore.exceptions import ClientError
 from ...api._session import _modified_logging_level, _resolve_region
 from ....job_attachments.models import (
     FileConflictResolution,
-    JobAttachmentS3Settings,
     PathFormat,
 )
 from ....job_attachments._utils import (
@@ -40,6 +39,7 @@ from ....job_attachments.api import (
 )
 
 from ... import api
+from ...api._queue_settings import _job_attachment_settings_from_queue
 from ...config import config_file
 from ..._path_summary import common_ancestor
 from ..._path_utils import is_absolute_path
@@ -709,7 +709,7 @@ def _download_job_output(
     # When --match-paths-by JOB is set, filter against the job paths.
     # Otherwise, filtering happens later against workstation paths.
     job_output_downloader = OutputDownloader(
-        s3_settings=JobAttachmentS3Settings(**queue["jobAttachmentSettings"]),
+        s3_settings=_job_attachment_settings_from_queue(queue),
         farm_id=farm_id,
         queue_id=queue_id,
         job_id=job_id,
@@ -755,7 +755,7 @@ def _download_job_output(
         if rules:
             # Fetch manifests directly (same S3 data OutputDownloader uses internally)
             manifests_by_root = get_output_manifests_by_asset_root(
-                s3_settings=JobAttachmentS3Settings(**queue["jobAttachmentSettings"]),
+                s3_settings=_job_attachment_settings_from_queue(queue),
                 farm_id=farm_id,
                 queue_id=queue_id,
                 job_id=job_id,
@@ -1223,7 +1223,7 @@ def _download_job_input(
         queue_display_name=queue["displayName"],
     )
 
-    s3_settings = JobAttachmentS3Settings(**queue["jobAttachmentSettings"])
+    s3_settings = _job_attachment_settings_from_queue(queue)
 
     # When match_paths_by is JOB, apply filters before root mapping (against submission paths).
     job_input_downloader = InputDownloader(

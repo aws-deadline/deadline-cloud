@@ -53,10 +53,8 @@ def test_load_bundle_button_shown_when_browse_enabled(qtbot, mock_auth_status):
     # Reset the singleton
     import deadline.client.ui.deadline_authentication_status as auth_module
 
-    auth_module._deadline_authentication_status = mock_auth_status
-
-    # Also patch the widget's getInstance call
     with (
+        patch.object(auth_module, "_deadline_authentication_status", mock_auth_status),
         patch(
             "deadline.client.ui.widgets.deadline_authentication_status_widget.DeadlineAuthenticationStatus.getInstance",
             return_value=mock_auth_status,
@@ -91,10 +89,8 @@ def test_load_bundle_button_hidden_when_browse_disabled(qtbot, mock_auth_status)
     # Reset the singleton
     import deadline.client.ui.deadline_authentication_status as auth_module
 
-    auth_module._deadline_authentication_status = mock_auth_status
-
-    # Also patch the widget's getInstance call
     with (
+        patch.object(auth_module, "_deadline_authentication_status", mock_auth_status),
         patch(
             "deadline.client.ui.widgets.deadline_authentication_status_widget.DeadlineAuthenticationStatus.getInstance",
             return_value=mock_auth_status,

@@ -21,6 +21,7 @@ DEPENDENCIES = [
     "s3transfer",
     "six",
     "typing_extensions",
+    "tzdata",
     "urllib3",
     "xxhash",
     # PySide6/shiboken6 are NOT listed here because the auto-generated
@@ -82,7 +83,9 @@ ALLOWLIST = {
         "_internal/libcrypto-*.dll",
         "_internal/libssl.*.dylib",
         "_internal/libcrypto.*.dylib",
-        # libffi
+        # libffi. On Linux the runtime ships libffi.so.6, which AL2023, RHEL 9 and
+        # Ubuntu 22.04+ do not provide, so it is bundled like the Windows/macOS builds.
+        "_internal/libffi.so.*",
         "_internal/libffi-*.dll",
         "_internal/libffi.*.dylib",
         # awscrt's native extension on Linux/macOS. The .so globs generated for a

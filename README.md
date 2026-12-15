@@ -37,6 +37,12 @@ This library requires:
 1. Python 3.9 through 3.14; and
 2. Linux, Windows, or macOS operating system.
 
+Use version 0.61.0 or later. Earlier versions can fail with
+`TypeError: JobAttachmentS3Settings.__init__() got an unexpected keyword argument` when a newer version of
+botocore returns fields in a queue's job attachment settings that the library doesn't recognize. The failure affects submitting
+jobs with files, downloading job output, and `deadline queue sync-output`. To fix it, run
+`pip install --upgrade deadline`.
+
 ## Versioning
 
 This package's version follows [Semantic Versioning 2.0](https://semver.org/), but is still considered to be in its
@@ -92,6 +98,10 @@ from deadline.client import api
 api.list_farms()
 # {'farms': [{'farmId': 'farm-1234567890abcdefg', 'displayName': 'my-first-farm', ...},]}
 ```
+
+### Scripts and AI agents
+
+Run `deadline --guide` for a workflow guide aimed at AI agents and scripts. It covers what single `--help` pages don't: how to write a job bundle, submit, wait, and download output, how to diagnose a failed job, and the defaults that silently go wrong in a non-interactive session.
 
 ### Output format
 

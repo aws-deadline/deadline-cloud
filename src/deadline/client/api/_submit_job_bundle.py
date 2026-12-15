@@ -22,8 +22,10 @@ import shutil
 from datetime import datetime
 
 from botocore.client import BaseClient
+from botocore.exceptions import ClientError
 
 from .. import api
+from ._queue_settings import _job_attachment_settings_from_queue
 from ..exceptions import (
     DeadlineOperationError,
     CreateJobWaiterCanceled,
@@ -63,7 +65,6 @@ from ...job_attachments.models import (
     JobAttachmentsFileSystem,
     AssetRootManifest,
     AssetUploadGroup,
-    JobAttachmentS3Settings,
     StorageProfile,
     FileSystemLocationType,
 )
@@ -1165,7 +1166,7 @@ def create_job_from_job_bundle(
         asset_manager = S3AssetManager(
             farm_id=farm_id,
             queue_id=queue_id,
-            job_attachment_settings=JobAttachmentS3Settings(**queue["jobAttachmentSettings"]),
+            job_attachment_settings=_job_attachment_settings_from_queue(queue),
             session=queue_role_session,
             s3_max_pool_connections=s3_max_pool_connections,
             small_file_threshold_multiplier=small_file_threshold_multiplier,
@@ -1458,7 +1459,15 @@ def wait_for_create_job_to_complete(
         if not continue_callback():
             raise CreateJobWaiterCanceled()
 
-        job = deadline_client.get_job(jobId=job_id, queueId=queue_id, farmId=farm_id)
+        try:
+            job = deadline_client.get_job(jobId=job_id, queueId=queue_id, farmId=farm_id)
+        except ClientError as exc:
+            # The job exists; a throttled status check means wait, not fail.
+            if exc.response.get("Error", {}).get("Code") != "ThrottlingException":
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, max_delay)
+            continue
 
         current_status = job["lifecycleStatus"] if "lifecycleStatus" in job else job["state"]
         if current_status in creating_statuses:

@@ -10,6 +10,7 @@ from logging import INFO
 from pathlib import Path
 from typing import Any, Dict, Tuple
 from unittest.mock import ANY, patch, Mock, call
+from botocore.exceptions import ClientError
 from deadline.client import exceptions
 
 import pytest
@@ -18,6 +19,7 @@ import time
 from deadline.client import api, config
 from deadline.job_attachments.exceptions import MisconfiguredInputsError
 from deadline.job_attachments.models import (
+    JobAttachmentS3Settings,
     AssetRootGroup,
     AssetUploadGroup,
     Attachments,
@@ -40,6 +42,7 @@ from ..shared_constants import (
     MOCK_QUEUE_ID,
     MOCK_JOB_ID,
     MOCK_STATUS_MESSAGE,
+    with_new_job_attachment_settings_field,
 )
 
 MOCK_GET_QUEUE_RESPONSE = {
@@ -500,13 +503,22 @@ def test_create_job_from_job_bundle_error_duplicate_parameters(
             )
 
 
+@pytest.mark.parametrize(
+    "queue_response",
+    [
+        pytest.param(MOCK_GET_QUEUE_RESPONSE, id="known-fields"),
+        pytest.param(
+            with_new_job_attachment_settings_field(MOCK_GET_QUEUE_RESPONSE), id="new-field"
+        ),
+    ],
+)
 def test_create_job_from_job_bundle_job_attachments(
-    fresh_deadline_config, temp_job_bundle_dir, temp_assets_dir
+    fresh_deadline_config, temp_job_bundle_dir, temp_assets_dir, queue_response
 ):
     """
     Test a job bundle with asset references.
     """
-    with patch_calls_for_create_job_from_job_bundle() as mock:
+    with patch_calls_for_create_job_from_job_bundle(get_queue_return=queue_response) as mock:
         mock.get_boto3_client().get_storage_profile_for_queue.return_value = (
             MOCK_GET_STORAGE_PROFILE_FOR_QUEUE_RESPONSE
         )
@@ -571,6 +583,10 @@ def test_create_job_from_job_bundle_job_attachments(
             hashing_progress_callback=fake_hashing_callback,
             hash_cache_dir=config.config_file.get_cache_directory(),
             telemetry_callback=api._submit_job_bundle.hashing_telemetry_callback,
+        )
+        asset_manager = mock.hash_attachments.call_args.kwargs["asset_manager"]
+        assert asset_manager.job_attachment_settings == JobAttachmentS3Settings(
+            s3BucketName=MOCK_BUCKET_NAME, rootPrefix="AWS Deadline Cloud"
         )
         mock.get_boto3_client().create_job.assert_called_once_with(
             farmId=MOCK_FARM_ID,
@@ -1531,6 +1547,95 @@ def test_wait_for_create_job_to_complete_timeout():
             deadline_client=deadline_client,
             continue_callback=mock_continue_callback,
         )
+
+
+def _client_error(code: str) -> ClientError:
+    return ClientError({"Error": {"Code": code, "Message": "test"}}, "GetJob")
+
+
+def test_wait_for_create_job_to_complete_keeps_waiting_when_throttled():
+    """
+    The job already exists while the waiter polls, so a throttled GetJob must not
+    turn a successful submission into a failure.
+    """
+    deadline_client = Mock()
+    deadline_client.get_job.side_effect = [
+        _client_error("ThrottlingException"),
+        {"lifecycleStatus": "CREATE_IN_PROGRESS", "lifecycleStatusMessage": MOCK_STATUS_MESSAGE},
+        _client_error("ThrottlingException"),
+        {"lifecycleStatus": "CREATE_COMPLETE", "lifecycleStatusMessage": MOCK_STATUS_MESSAGE},
+    ]
+
+    with patch.object(time, "sleep") as mock_sleep:
+        success, status_message = api.wait_for_create_job_to_complete(
+            farm_id=MOCK_FARM_ID,
+            queue_id=MOCK_QUEUE_ID,
+            job_id=MOCK_JOB_ID,
+            deadline_client=deadline_client,
+            continue_callback=lambda: True,
+        )
+
+    assert success is True
+    assert status_message == MOCK_STATUS_MESSAGE
+    assert deadline_client.get_job.call_count == 4
+    # Throttled and in-progress polls share one backoff, so the waits never shrink.
+    sleeps = [c.args[0] for c in mock_sleep.call_args_list]
+    assert len(sleeps) == 4
+    assert all(later >= earlier > 0 for earlier, later in zip(sleeps, sleeps[1:]))
+
+
+def test_wait_for_create_job_to_complete_can_be_canceled_while_throttled():
+    deadline_client = Mock()
+    deadline_client.get_job.side_effect = _client_error("ThrottlingException")
+    continue_callback = Mock(side_effect=[True, False])
+
+    with patch.object(time, "sleep"), pytest.raises(exceptions.CreateJobWaiterCanceled):
+        api.wait_for_create_job_to_complete(
+            farm_id=MOCK_FARM_ID,
+            queue_id=MOCK_QUEUE_ID,
+            job_id=MOCK_JOB_ID,
+            deadline_client=deadline_client,
+            continue_callback=continue_callback,
+        )
+
+    assert deadline_client.get_job.call_count == 1
+
+
+def test_wait_for_create_job_to_complete_raises_other_client_errors():
+    deadline_client = Mock()
+    deadline_client.get_job.side_effect = _client_error("AccessDeniedException")
+
+    with patch.object(time, "sleep"), pytest.raises(ClientError) as exc_info:
+        api.wait_for_create_job_to_complete(
+            farm_id=MOCK_FARM_ID,
+            queue_id=MOCK_QUEUE_ID,
+            job_id=MOCK_JOB_ID,
+            deadline_client=deadline_client,
+            continue_callback=lambda: True,
+        )
+
+    assert exc_info.value.response["Error"]["Code"] == "AccessDeniedException"
+    assert deadline_client.get_job.call_count == 1
+
+
+def test_wait_for_create_job_to_complete_times_out_when_throttling_persists():
+    deadline_client = Mock()
+    deadline_client.get_job.side_effect = _client_error("ThrottlingException")
+
+    with (
+        pytest.raises(TimeoutError),
+        patch.object(time, "sleep"),
+        patch.object(time, "time", side_effect=[0, 0.5, 150, 301]),
+    ):
+        api.wait_for_create_job_to_complete(
+            farm_id=MOCK_FARM_ID,
+            queue_id=MOCK_QUEUE_ID,
+            job_id=MOCK_JOB_ID,
+            deadline_client=deadline_client,
+            continue_callback=lambda: True,
+        )
+
+    assert deadline_client.get_job.call_count == 2
 
 
 @pytest.mark.parametrize(
