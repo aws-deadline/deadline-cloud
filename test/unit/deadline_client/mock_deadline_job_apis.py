@@ -17,7 +17,6 @@ from random import randrange, choice
 from typing import Any, Callable, Optional
 import uuid
 
-import botocore.exceptions
 
 from .testing_utilities import snake_to_camel
 
@@ -187,26 +186,29 @@ def mock_search_jobs_for_set(farmIdForJobs, queueIdForJobs, jobs):
     return _fake_search_jobs
 
 
-def mock_get_job_for_set(farmIdForJobs, queueIdForJobs, jobs):
-    """Returns a fake "get_job" API that emulates a subset of Deadline Cloud's
-    GetJob on the provided set of jobs.
+def mock_batch_get_job_for_set(farmIdForJobs, queueIdForJobs, jobs):
+    """Returns a fake "batch_get_job" API that emulates a subset of Deadline Cloud's
+    BatchGetJob on the provided set of jobs. Unknown jobs come back as per-job errors.
 
-    See https://docs.aws.amazon.com/deadline-cloud/latest/APIReference/API_GetJob.html
+    See https://docs.aws.amazon.com/deadline-cloud/latest/APIReference/API_BatchGetJob.html
     """
 
-    def _fake_get_job(farmId, queueId, jobId):
-        assert farmId == farmIdForJobs
-        assert queueId == queueIdForJobs
+    def _fake_batch_get_job(identifiers):
+        assert 1 <= len(identifiers) <= 100
+        found, errors = [], []
+        for identifier in identifiers:
+            assert identifier["farmId"] == farmIdForJobs
+            assert identifier["queueId"] == queueIdForJobs
+            matching_jobs = [job for job in jobs if job["jobId"] == identifier["jobId"]]
+            if matching_jobs:
+                found.append({**matching_jobs[0], **identifier})
+            else:
+                errors.append(
+                    {**identifier, "code": "ResourceNotFoundException", "message": "not found"}
+                )
+        return {"jobs": found, "errors": errors}
 
-        matching_jobs = [job for job in jobs if job["jobId"] == jobId]
-
-        if matching_jobs:
-            return matching_jobs[0]
-        else:
-            error_class = botocore.exceptions.from_code(404)
-            raise error_class(f"Resource of type job with id {jobId} does not exist.", "GetJob")
-
-    return _fake_get_job
+    return _fake_batch_get_job
 
 
 def create_fake_job_list(

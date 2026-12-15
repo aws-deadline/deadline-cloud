@@ -4,9 +4,10 @@
 
 import contextlib
 from configparser import ConfigParser
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
+from qtpy.QtWidgets import QApplication
 
 from deadline.client import api
 from deadline.client.ui.controllers._deadline_controller import DeadlineUIController
@@ -298,6 +299,114 @@ class TestSettingsDialogue:
         assert apply_btn is not None
 
 
+def _real_items(combo):
+    """(text, data) pairs in a combo, excluding placeholder entries."""
+    return [
+        (combo.itemText(i), combo.itemData(i))
+        for i in range(combo.count())
+        if combo.itemData(i) and combo.itemText(i) not in ("<refreshing>", "<none selected>")
+    ]
+
+
+@pytest.fixture
+def live_config(mock_api, mock_backend, fresh_deadline_config):
+    """A real temp config file pointing at the seeded farm/queue, API reported available."""
+    from deadline.client.config import config_file
+    from deadline.client.ui.deadline_authentication_status import DeadlineAuthenticationStatus
+
+    _, farm_id, queue_id = mock_backend
+    config_file.set_setting("defaults.farm_id", farm_id)
+    config_file.set_setting("defaults.queue_id", queue_id)
+    with (
+        patch("deadline.client.ui.dialogs.deadline_config_dialog.config_file", config_file),
+        patch.object(
+            DeadlineAuthenticationStatus,
+            "api_availability",
+            new_callable=PropertyMock,
+            return_value=True,
+        ),
+    ):
+        yield config_file
+
+
+@pytest.fixture
+def live_config_widget(qtbot, live_config):
+    """A config widget that has loaded the default queue's storage profiles."""
+    with qtbot.waitSignal(
+        DeadlineUIController.getInstance().storage_profiles_updated, timeout=5000
+    ):
+        widget = DeadlineWorkstationConfigWidget()
+        qtbot.addWidget(widget)
+    QApplication.processEvents()
+    return widget
+
+
+def _pick_storage_profile(widget) -> str:
+    box = widget.storage_profile_box.box
+    real = _real_items(box)
+    assert real, "expected a storage profile for this OS"
+    index = box.findData(real[0][1])
+    box.setCurrentIndex(index)
+    box.activated.emit(index)  # what a real dropdown pick emits
+    return real[0][1]
+
+
+class TestStorageProfileSetting:
+    def test_storage_profile_selector_shown(self, config_widget):
+        assert not config_widget.storage_profile_box.isHidden()
+        assert not config_widget.labels["settings.storage_profile_id"].isHidden()
+
+    def test_lists_default_queue_profiles_on_open(self, live_config_widget):
+        names = [text for text, _ in _real_items(live_config_widget.storage_profile_box.box)]
+        assert len(names) == 1, f"expected only this OS's profile, got {names}"
+
+    def test_shown_empty_when_queue_has_no_profiles(self, qtbot, live_config, mock_backend):
+        backend, farm_id, _ = mock_backend
+        empty_queue_id = backend.create_queue(farmId=farm_id, displayName="No-SP Queue")["queueId"]
+        live_config.set_setting("defaults.queue_id", empty_queue_id)
+        with qtbot.waitSignal(
+            DeadlineUIController.getInstance().storage_profiles_updated, timeout=5000
+        ):
+            widget = DeadlineWorkstationConfigWidget()
+            qtbot.addWidget(widget)
+
+        assert _real_items(widget.storage_profile_box.box) == []
+        assert not widget.storage_profile_box.isHidden()
+
+    def test_pick_is_saved_only_on_apply(self, live_config_widget, live_config):
+        sp_id = _pick_storage_profile(live_config_widget)
+        assert live_config.get_setting("settings.storage_profile_id") == ""
+
+        live_config_widget.apply()
+
+        assert live_config.get_setting("settings.storage_profile_id") == sp_id
+
+    def test_aws_profile_switch_drops_staged_pick(self, live_config_widget):
+        _pick_storage_profile(live_config_widget)
+
+        live_config_widget.aws_profile_changed("test-profile")
+
+        assert "settings.storage_profile_id" not in live_config_widget.changes
+
+    def test_closed_dialog_ignores_api_availability_changes(self, qtbot, live_config):
+        from deadline.client.ui.deadline_authentication_status import (
+            DeadlineAuthenticationStatus,
+        )
+        from deadline.client.ui.widgets._deadline_list_combo_boxes import (
+            DeadlineStorageProfileListComboBoxController,
+        )
+
+        dialog = DeadlineConfigDialog()
+        qtbot.addWidget(dialog)
+        dialog.reject()
+
+        with patch.object(DeadlineStorageProfileListComboBoxController, "refresh_list") as refresh:
+            DeadlineAuthenticationStatus.getInstance().api_availability_changed.emit()
+            QApplication.processEvents()
+
+        refresh.assert_not_called()
+
+
 class TestKnownAssetPathEditing:
     """Regression tests for the known-asset-path edit flow (C11 data loss)."""
 
@@ -416,10 +525,12 @@ def test_profile_switch_preserves_each_profiles_farm_queue(fresh_deadline_config
         patch.object(DeadlineWorkstationConfigWidget, "_build_ui"),
         patch.object(DeadlineWorkstationConfigWidget, "_fill_aws_profiles_box"),
         patch.object(DeadlineWorkstationConfigWidget, "refresh"),
+        patch.object(DeadlineWorkstationConfigWidget, "refresh_storage_profile_list"),
     ):
         widget = DeadlineWorkstationConfigWidget.__new__(DeadlineWorkstationConfigWidget)
         widget.changes = {}
         widget.changes_were_applied = False
+        widget.storage_profile_box = MagicMock()
 
         # Switch back to profile-1, then apply (writes the staged changes to config).
         widget.aws_profile_changed("profile-1")

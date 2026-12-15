@@ -6,6 +6,7 @@ Tests for the CLI queue incremental output download command.
 
 import json
 import os
+import botocore.exceptions
 import pytest
 from unittest.mock import patch, MagicMock
 from datetime import datetime, timedelta, timezone
@@ -31,7 +32,7 @@ from ..shared_constants import (
 from ..mock_deadline_job_apis import (
     mock_search_jobs_for_set,
     create_fake_job_list,
-    mock_get_job_for_set,
+    mock_batch_get_job_for_set,
 )
 from deadline.job_attachments._incremental_downloads.incremental_download_state import (
     EVENTUAL_CONSISTENCY_MAX_SECONDS,
@@ -46,6 +47,9 @@ from deadline.job_attachments.asset_manifests.v2023_03_03.asset_manifest import 
 from deadline.job_attachments.models import StorageProfileOperatingSystemFamily
 import deadline.client.api
 import deadline.client.cli._incremental_download as mod
+from deadline.job_attachments._incremental_downloads._manifest_s3_downloads import (
+    _DownloadedManifest,
+)
 from deadline.client.cli._incremental_download import (
     CategorizedJobIds,
     _update_checkpoint_jobs_list,
@@ -68,6 +72,35 @@ MOCK_SESSION_ACTION_ID_2 = "sessionaction-0123456789abcdefabcdefabcdefabcd-1"
 
 _STEP_ID = "step-b1764261dff54214aace3932bde8ae7e"
 _OUTPUT_FILE_NAMES = ("beauty.exr", "depth.exr", "normal.exr")
+
+
+def _as_download_result(downloaded, manifests_to_download):
+    """Adapts a test's (last_modified, manifest) list and its matching manifests_to_download
+    entries to the (downloaded, skipped) return of _download_all_manifests_with_absolute_paths.
+    Each argument is a list or a fake that is called with the download's arguments."""
+
+    def fake(*args, **kwargs):
+        manifests = downloaded(*args, **kwargs) if callable(downloaded) else downloaded
+        keys = (
+            manifests_to_download(*args, **kwargs)
+            if callable(manifests_to_download)
+            else manifests_to_download
+        )
+        return (
+            [
+                _DownloadedManifest(
+                    job_id=key[1],
+                    manifest_s3_key=key[3],
+                    last_modified=manifest[0],
+                    manifest=manifest[1],
+                )
+                for key, manifest in zip(keys, manifests)
+                if manifest is not None
+            ],
+            [],
+        )
+
+    return fake
 
 
 def _ignore_profiles_status_file(checkpoint_dir):
@@ -256,7 +289,7 @@ def _mock_unchanged_job(deadline_mock):
     }
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
     return mock_jobs
 
 
@@ -418,7 +451,7 @@ def test_incremental_output_download_json_mode_writes_nothing_to_stdout(
     }
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     runner = CliRunner()
     with freeze_time(ISO_FREEZE_TIME):
@@ -467,7 +500,7 @@ def test_incremental_output_download_bootstrap_and_completion(
     }
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     # RUN 1: Run the CLI command once to bootstrap the operation
     if storage_profile_id is None:
@@ -682,7 +715,7 @@ def test_incremental_output_download_storage_profile_path_mapping(
     mock_jobs[0]["storageProfileId"] = MOCK_STORAGE_PROFILE_ID
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     # Mock enough of get_storage_profile_for_queue two return two for mapping between them
     def mock_get_storage_profile_for_queue(farmId: str, queueId: str, storageProfileId: str):
@@ -821,7 +854,7 @@ def test_incremental_output_download_bootstrap_retire_job_without_attachments(
     }
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     # RUN 1: Run the CLI command once to bootstrap the operation
     runner = CliRunner()
@@ -963,7 +996,7 @@ def test_incremental_output_download_job_unchanged(
     }
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     # RUN 1: Run the CLI command once to bootstrap the operation
     runner = CliRunner()
@@ -1060,7 +1093,7 @@ def test_incremental_output_download_job_canceled(
     }
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     # RUN 1: Run the CLI command once to bootstrap the operation
     runner = CliRunner()
@@ -1166,7 +1199,7 @@ def test_incremental_output_download_job_completed_then_requeued(
     }
     mock_jobs[0]["endedAt"] = iso_freeze_time - timedelta(minutes=3)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     # RUN 1: Run the CLI command once to bootstrap the operation
     # We've set up the job and timestamps so it bootstraps as completed
@@ -1306,7 +1339,7 @@ def test_incremental_output_download_dry_run(fresh_deadline_config, deadline_moc
     }
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     # RUN 1: Run the CLI command once to bootstrap the operation
     runner = CliRunner()
@@ -1374,7 +1407,9 @@ def test_incremental_output_download_stats_telemetry(
     )
     del mock_job["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, [mock_job])
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, [mock_job])
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(
+        MOCK_FARM_ID, MOCK_QUEUE_ID, [mock_job]
+    )
 
     runner = CliRunner()
     with freeze_time(ISO_FREEZE_TIME):
@@ -1454,7 +1489,7 @@ def test_incremental_output_download_unmapped_paths_without_storage_profile(
     }
     mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     deadline_mock.list_sessions.return_value = {
         "sessions": [
@@ -1498,9 +1533,10 @@ def test_incremental_output_download_unmapped_paths_without_storage_profile(
         output_unmapped_paths,
         boto3_session_for_s3,
         print_function_callback=lambda msg: None,
+        **kwargs,
     ):
         output_unmapped_paths[MOCK_JOB_ID] = ["/etc/cron.d/evil"]
-        return []
+        return [], []
 
     runner = CliRunner()
     with (
@@ -1535,332 +1571,6 @@ def test_incremental_output_download_unmapped_paths_without_storage_profile(
         result.output
     )
     assert "/etc/cron.d/evil" in result.output, result.output
-
-
-def test_incremental_output_download_manifest_mismatch_still_downloads(
-    fresh_deadline_config, deadline_mock, checkpoint_dir
-):
-    """Decouple guard: if the manifest lists ever diverge in length (skip_attribution),
-    downloads must still proceed — the files are downloaded from downloaded_manifests via a
-    fallback bucket, and per-job attribution is skipped only for reporting. Previously a
-    mismatch left job_manifest_paths empty and silently downloaded nothing."""
-    from deadline.job_attachments.asset_manifests.v2023_03_03.asset_manifest import (
-        AssetManifest,
-        ManifestPath,
-    )
-    from deadline.job_attachments.asset_manifests import HashAlgorithm
-
-    mock_jobs = create_fake_job_list(1)
-    mock_jobs[0]["name"] = "Mock Job"
-    mock_jobs[0]["jobId"] = MOCK_JOB_ID
-    mock_jobs[0]["taskRunStatus"] = "SUCCEEDED"
-    mock_jobs[0]["taskRunStatusCounts"] = {"SUCCEEDED": 1, "READY": 0}
-    mock_jobs[0]["attachments"] = {
-        "manifests": [
-            {"rootPath": "/", "rootPathFormat": "posix", "outputRelativeDirectories": ["."]}
-        ],
-        "fileSystem": "COPIED",
-    }
-    mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
-    deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-
-    deadline_mock.list_sessions.return_value = {
-        "sessions": [
-            {
-                "sessionId": MOCK_SESSION_ID,
-                "fleetId": MOCK_FLEET_ID,
-                "workerId": MOCK_WORKER_ID,
-                "startedAt": datetime.fromisoformat("2025-08-06T00:15:45.712000+00:00"),
-                "endedAt": datetime.fromisoformat("2025-08-06T00:20:59.992000+00:00"),
-                "lifecycleStatus": "ENDED",
-            }
-        ]
-    }
-    deadline_mock.list_session_actions.return_value = {
-        "sessionActions": [
-            {
-                "sessionActionId": MOCK_SESSION_ACTION_ID_1,
-                "status": "SUCCEEDED",
-                "startedAt": "2025-08-06T00:20:58.454000+00:00",
-                "endedAt": "2025-08-06T00:20:59.992000+00:00",
-                "progressPercent": 100.0,
-                "definition": {
-                    "taskRun": {
-                        "taskId": "task-b1764261dff54214aace3932bde8ae7e-0",
-                        "stepId": "step-b1764261dff54214aace3932bde8ae7e",
-                    }
-                },
-                "manifests": [{"outputManifestPath": "task-0/manifest"}],
-            },
-        ]
-    }
-
-    downloaded_file = "/tmp/mismatch_test_output.exr"
-    downloaded_manifests = [
-        (
-            datetime.fromisoformat(ISO_FREEZE_TIME),
-            AssetManifest(
-                hash_alg=HashAlgorithm.XXH128,
-                total_size=1,
-                paths=[ManifestPath(path=downloaded_file, hash="h", size=1, mtime=1)],
-            ),
-        )
-    ]
-
-    def fake_download_all_manifests(
-        queue,
-        download_candidate_jobs,
-        job_sessions,
-        path_mapping_rule_appliers,
-        output_unmapped_paths,
-        boto3_session_for_s3,
-        print_function_callback=lambda msg: None,
-    ):
-        return downloaded_manifests  # length 1
-
-    # Force a length mismatch: return 2 tuples here vs 1 downloaded manifest -> skip_attribution.
-    def fake_get_manifests_to_download(*args, **kwargs):
-        return [
-            (None, MOCK_JOB_ID, "/", "prefix/step/task-0/manifest"),
-            (None, MOCK_JOB_ID, "/", "prefix/step/task-1/manifest"),
-        ]
-
-    downloaded_files_seen: list = []
-
-    def fake_download_manifest_paths(
-        files,
-        hash_algorithm,
-        queue,
-        session,
-        conflict,
-        on_downloading_files,
-        print_function_callback,
-    ):
-        # Record what got handed to the downloader — proves downloads proceed despite the mismatch.
-        downloaded_files_seen.extend(f.path for f in files)
-
-    runner = CliRunner()
-    with (
-        patch(
-            "deadline.client.cli._incremental_download._download_all_manifests_with_absolute_paths",
-            side_effect=fake_download_all_manifests,
-        ),
-        patch(
-            "deadline.client.cli._incremental_download._get_manifests_to_download",
-            side_effect=fake_get_manifests_to_download,
-        ),
-        patch(
-            "deadline.client.cli._incremental_download._download_manifest_paths",
-            side_effect=fake_download_manifest_paths,
-        ),
-        freeze_time(ISO_FREEZE_TIME),
-    ):
-        result = runner.invoke(
-            main,
-            [
-                "queue",
-                "sync-output",
-                "--verbose",
-                "--ignore-storage-profiles",
-                "--force-bootstrap",
-                "--bootstrap-lookback-minutes",
-                "120",
-                "--farm-id",
-                MOCK_FARM_ID,
-                "--queue-id",
-                MOCK_QUEUE_ID,
-                "--checkpoint-dir",
-                checkpoint_dir,
-            ],
-        )
-
-    assert result.exit_code == 0, result.output
-    # The mismatch warning fired, but the file was STILL downloaded (via the fallback bucket).
-    assert "manifest list length mismatch" in result.output, result.output
-    assert downloaded_file in downloaded_files_seen, (
-        f"Expected {downloaded_file} to be downloaded despite skip_attribution; "
-        f"got {downloaded_files_seen}"
-    )
-    # A successful fallback run must still report what it downloaded — the retained "" bucket
-    # feeds the run-level stats, so a real download never reports "0 files downloaded".
-    assert "files       1 downloaded" in result.output, result.output
-    # ...and the run is reported successful, with no synthetic "" job leaking into the entries.
-    status_path = os.path.join(
-        checkpoint_dir, f"{MOCK_QUEUE_ID}_ignore-storage-profiles_download_status.json"
-    )
-    with open(status_path) as f:
-        status = json.load(f)
-    assert status["sync_metadata"]["last_run_status"] == "success", status
-    assert "" not in status["jobs"], status["jobs"]
-
-
-def test_incremental_output_download_fallback_failure_marks_run_failed(
-    fresh_deadline_config, deadline_mock, checkpoint_dir
-):
-    """When attribution is skipped (manifest mismatch) AND the fallback download fails, the
-    failure must not be silently swallowed with the synthetic "" bucket: the run is reported
-    failed and the checkpoint timestamp is held back so the lost window is retried next run."""
-    from deadline.job_attachments.asset_manifests.v2023_03_03.asset_manifest import (
-        AssetManifest,
-        ManifestPath,
-    )
-    from deadline.job_attachments.asset_manifests import HashAlgorithm
-
-    mock_jobs = create_fake_job_list(1)
-    mock_jobs[0]["name"] = "Mock Job"
-    mock_jobs[0]["jobId"] = MOCK_JOB_ID
-    mock_jobs[0]["taskRunStatus"] = "SUCCEEDED"
-    mock_jobs[0]["taskRunStatusCounts"] = {"SUCCEEDED": 1, "READY": 0}
-    mock_jobs[0]["attachments"] = {
-        "manifests": [
-            {"rootPath": "/", "rootPathFormat": "posix", "outputRelativeDirectories": ["."]}
-        ],
-        "fileSystem": "COPIED",
-    }
-    mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
-    deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-
-    deadline_mock.list_sessions.return_value = {
-        "sessions": [
-            {
-                "sessionId": MOCK_SESSION_ID,
-                "fleetId": MOCK_FLEET_ID,
-                "workerId": MOCK_WORKER_ID,
-                "startedAt": datetime.fromisoformat("2025-08-06T00:15:45.712000+00:00"),
-                "endedAt": datetime.fromisoformat("2025-08-06T00:20:59.992000+00:00"),
-                "lifecycleStatus": "ENDED",
-            }
-        ]
-    }
-    deadline_mock.list_session_actions.return_value = {
-        "sessionActions": [
-            {
-                "sessionActionId": MOCK_SESSION_ACTION_ID_1,
-                "status": "SUCCEEDED",
-                "startedAt": "2025-08-06T00:20:58.454000+00:00",
-                "endedAt": "2025-08-06T00:20:59.992000+00:00",
-                "progressPercent": 100.0,
-                "definition": {
-                    "taskRun": {
-                        "taskId": "task-b1764261dff54214aace3932bde8ae7e-0",
-                        "stepId": "step-b1764261dff54214aace3932bde8ae7e",
-                    }
-                },
-                "manifests": [{"outputManifestPath": "task-0/manifest"}],
-            },
-        ]
-    }
-
-    downloaded_file = "/tmp/mismatch_fail_output.exr"
-    downloaded_manifests = [
-        (
-            datetime.fromisoformat(ISO_FREEZE_TIME),
-            AssetManifest(
-                hash_alg=HashAlgorithm.XXH128,
-                total_size=1,
-                paths=[ManifestPath(path=downloaded_file, hash="h", size=1, mtime=1)],
-            ),
-        )
-    ]
-
-    def fake_download_all_manifests(
-        queue,
-        download_candidate_jobs,
-        job_sessions,
-        path_mapping_rule_appliers,
-        output_unmapped_paths,
-        boto3_session_for_s3,
-        print_function_callback=lambda msg: None,
-    ):
-        return downloaded_manifests
-
-    # Force a length mismatch (2 vs 1) so attribution is skipped -> fallback bucket.
-    def fake_get_manifests_to_download(*args, **kwargs):
-        return [
-            (None, MOCK_JOB_ID, "/", "prefix/step/task-0/manifest"),
-            (None, MOCK_JOB_ID, "/", "prefix/step/task-1/manifest"),
-        ]
-
-    def fake_download_manifest_paths(*args, **kwargs):
-        raise PermissionError("Access is denied")  # fallback download fails
-
-    runner = CliRunner()
-    with (
-        patch(
-            "deadline.client.cli._incremental_download._download_all_manifests_with_absolute_paths",
-            side_effect=fake_download_all_manifests,
-        ),
-        patch(
-            "deadline.client.cli._incremental_download._get_manifests_to_download",
-            side_effect=fake_get_manifests_to_download,
-        ),
-        patch(
-            "deadline.client.cli._incremental_download._download_manifest_paths",
-            side_effect=fake_download_manifest_paths,
-        ),
-        freeze_time(ISO_FREEZE_TIME),
-    ):
-        result = runner.invoke(
-            main,
-            [
-                "queue",
-                "sync-output",
-                "--verbose",
-                "--ignore-storage-profiles",
-                "--force-bootstrap",
-                "--bootstrap-lookback-minutes",
-                "120",
-                "--farm-id",
-                MOCK_FARM_ID,
-                "--queue-id",
-                MOCK_QUEUE_ID,
-                "--checkpoint-dir",
-                checkpoint_dir,
-            ],
-        )
-
-    assert result.exit_code == 0, result.output
-
-    # The run is reported failed — not silently swallowed with the "" bucket.
-    status_path = os.path.join(
-        checkpoint_dir, f"{MOCK_QUEUE_ID}_ignore-storage-profiles_download_status.json"
-    )
-    with open(status_path) as f:
-        status = json.load(f)
-    assert status["sync_metadata"]["last_run_status"] == "failed", status
-
-    # The failure is recorded only under the synthetic "" bucket, which is not a job. The
-    # closing line still has to report the run as failed: it is the sole record that the whole
-    # window was lost, and a green line is what a scheduled job's log gets grepped for.
-    result_line = click.unstyle(result.output.strip().splitlines()[-1])
-    assert result_line.startswith("FAILED  "), result_line
-    assert "no job could be identified" in result_line, result_line
-
-    # The bucket is listed so the error code is visible, but it is not a job, so it must not
-    # be counted as one anywhere. Counting it would contradict the result line just checked.
-    assert "problems    download failed, no job could be identified" in result.output, result.output
-    assert "(unattributed paths)" in result.output, result.output
-    jobs_row = next(
-        line for line in result.output.splitlines() if line.startswith("  jobs        ")
-    )
-    assert "failed" not in jobs_row, jobs_row
-    # The synthetic "" bucket never leaks into the per-job entries.
-    assert "" not in status["jobs"], status["jobs"]
-
-    # The checkpoint timestamp is held back to the bootstrap start (completed == started), not
-    # advanced, so the lost window is re-attempted on the next run. A successful run would have
-    # advanced completed to (now - eventual_consistency), strictly after started.
-    checkpoint_path = os.path.join(
-        checkpoint_dir, f"{MOCK_QUEUE_ID}_ignore-storage-profiles_download_checkpoint.json"
-    )
-    saved = IncrementalDownloadState.from_file(checkpoint_path)
-    assert saved.downloads_completed_timestamp == saved.downloads_started_timestamp, (
-        f"Expected timestamp held back to bootstrap start for retry, got "
-        f"completed={saved.downloads_completed_timestamp.isoformat()} "
-        f"started={saved.downloads_started_timestamp.isoformat()}"
-    )
 
 
 def test_incremental_output_download_per_task_error_isolation(
@@ -1901,7 +1611,7 @@ def test_incremental_output_download_per_task_error_isolation(
     }
     mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     deadline_mock.list_sessions.return_value = {
         "sessions": [
@@ -1956,6 +1666,7 @@ def test_incremental_output_download_per_task_error_isolation(
         output_unmapped_paths,
         boto3_session_for_s3,
         print_function_callback=lambda msg: None,
+        **kwargs,
     ):
         return downloaded_manifests
 
@@ -1984,11 +1695,10 @@ def test_incremental_output_download_per_task_error_isolation(
     with (
         patch(
             "deadline.client.cli._incremental_download._download_all_manifests_with_absolute_paths",
-            side_effect=fake_download_all_manifests,
-        ),
-        patch(
-            "deadline.client.cli._incremental_download._get_manifests_to_download",
-            side_effect=fake_get_manifests_to_download,
+            side_effect=_as_download_result(
+                fake_download_all_manifests,
+                fake_get_manifests_to_download,
+            ),
         ),
         patch(
             "deadline.client.cli._incremental_download._download_manifest_paths",
@@ -2090,7 +1800,7 @@ def test_incremental_output_download_farm_failed_task_reaches_status_file(
     }
     mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     deadline_mock.list_sessions.return_value = {
         "sessions": [
@@ -2163,11 +1873,10 @@ def test_incremental_output_download_farm_failed_task_reaches_status_file(
     with (
         patch(
             "deadline.client.cli._incremental_download._download_all_manifests_with_absolute_paths",
-            side_effect=fake_download_all_manifests,
-        ),
-        patch(
-            "deadline.client.cli._incremental_download._get_manifests_to_download",
-            side_effect=fake_get_manifests_to_download,
+            side_effect=_as_download_result(
+                fake_download_all_manifests,
+                fake_get_manifests_to_download,
+            ),
         ),
         patch(
             "deadline.client.cli._incremental_download._download_manifest_paths",
@@ -2282,7 +1991,7 @@ def test_incremental_output_download_stale_farm_failed_cleared_when_task_later_s
     }
     mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
     deadline_mock.list_sessions.return_value = {
         "sessions": [
             {
@@ -2373,7 +2082,7 @@ def test_incremental_output_download_leftover_non_task_paths_are_downloaded(
     }
     mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     deadline_mock.list_sessions.return_value = {
         "sessions": [
@@ -2452,11 +2161,10 @@ def test_incremental_output_download_leftover_non_task_paths_are_downloaded(
     with (
         patch(
             "deadline.client.cli._incremental_download._download_all_manifests_with_absolute_paths",
-            side_effect=fake_download_all_manifests,
-        ),
-        patch(
-            "deadline.client.cli._incremental_download._get_manifests_to_download",
-            side_effect=fake_get_manifests_to_download,
+            side_effect=_as_download_result(
+                fake_download_all_manifests,
+                fake_get_manifests_to_download,
+            ),
         ),
         patch(
             "deadline.client.cli._incremental_download._download_manifest_paths",
@@ -2521,7 +2229,7 @@ def test_incremental_output_download_same_path_across_tasks_downloaded_once(
     }
     mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     deadline_mock.list_sessions.return_value = {
         "sessions": [
@@ -2600,11 +2308,10 @@ def test_incremental_output_download_same_path_across_tasks_downloaded_once(
     with (
         patch(
             "deadline.client.cli._incremental_download._download_all_manifests_with_absolute_paths",
-            side_effect=fake_download_all_manifests,
-        ),
-        patch(
-            "deadline.client.cli._incremental_download._get_manifests_to_download",
-            side_effect=fake_get_manifests_to_download,
+            side_effect=_as_download_result(
+                fake_download_all_manifests,
+                fake_get_manifests_to_download,
+            ),
         ),
         patch(
             "deadline.client.cli._incremental_download._download_manifest_paths",
@@ -2685,7 +2392,7 @@ def test_incremental_output_download_shared_path_newest_wins_regardless_of_order
         }
         job["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     def sessions_for(job_id):
         return {
@@ -2767,11 +2474,10 @@ def test_incremental_output_download_shared_path_newest_wins_regardless_of_order
     with (
         patch(
             "deadline.client.cli._incremental_download._download_all_manifests_with_absolute_paths",
-            side_effect=fake_download_all_manifests,
-        ),
-        patch(
-            "deadline.client.cli._incremental_download._get_manifests_to_download",
-            side_effect=fake_get_manifests_to_download,
+            side_effect=_as_download_result(
+                fake_download_all_manifests,
+                fake_get_manifests_to_download,
+            ),
         ),
         patch(
             "deadline.client.cli._incremental_download._download_manifest_paths",
@@ -2862,7 +2568,7 @@ def test_incremental_output_download_deduped_job_inherits_winning_jobs_error(
         }
         job["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
     deadline_mock.list_sessions.return_value = {
         "sessions": [
             {
@@ -2927,11 +2633,10 @@ def test_incremental_output_download_deduped_job_inherits_winning_jobs_error(
     with (
         patch(
             "deadline.client.cli._incremental_download._download_all_manifests_with_absolute_paths",
-            side_effect=lambda *a, **k: downloaded_manifests,
-        ),
-        patch(
-            "deadline.client.cli._incremental_download._get_manifests_to_download",
-            side_effect=lambda *a, **k: manifests_to_download,
+            side_effect=_as_download_result(
+                lambda *a, **k: downloaded_manifests,
+                lambda *a, **k: manifests_to_download,
+            ),
         ),
         patch(
             "deadline.client.cli._incremental_download._download_manifest_paths",
@@ -3106,7 +2811,9 @@ def _run_two_job_sync(deadline_mock, checkpoint_dir, env):
     ``env`` built for it, so the attribution path sees one manifest per job.
     """
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, env.mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, env.mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(
+        MOCK_FARM_ID, MOCK_QUEUE_ID, env.mock_jobs
+    )
     deadline_mock.list_sessions.return_value = {
         "sessions": [
             {
@@ -3142,11 +2849,10 @@ def _run_two_job_sync(deadline_mock, checkpoint_dir, env):
     with (
         patch(
             "deadline.client.cli._incremental_download._download_all_manifests_with_absolute_paths",
-            side_effect=lambda *a, **k: env.downloaded_manifests,
-        ),
-        patch(
-            "deadline.client.cli._incremental_download._get_manifests_to_download",
-            side_effect=lambda *a, **k: env.manifests_to_download,
+            side_effect=_as_download_result(
+                lambda *a, **k: env.downloaded_manifests,
+                lambda *a, **k: env.manifests_to_download,
+            ),
         ),
         patch(
             "deadline.client.cli._incremental_download._download_manifest_paths",
@@ -3371,17 +3077,16 @@ def test_incremental_output_download_per_job_counts_are_correctly_attributed(
     assert status["sync_metadata"]["last_run_status"] == "success", status["sync_metadata"]
 
 
-def test_incremental_output_download_retries_failed_job_via_get_job(
+def test_incremental_output_download_retries_failed_job_via_batch_get_job(
     fresh_deadline_config, deadline_mock, checkpoint_dir
 ):
     """A job tracked as previously-failed but outside the search_jobs window is re-fetched
-    individually via GetJob and injected into the download candidates.
+    via BatchGetJob and injected into the download candidates.
 
-    A second tracked job that no longer exists (GetJob → ResourceNotFoundException) is
+    A second tracked job that no longer exists (BatchGetJob → ResourceNotFoundException) is
     dropped from the tracker instead of being retried forever. A third tracked job that has
     hit the retry cap is suppressed even though it is returned by search_jobs.
     """
-    from botocore.exceptions import ClientError
     from deadline.client.cli._incremental_download import _MAX_FAILED_JOB_RETRIES
 
     retried_job_id = "job-0123456789abcdefabcdefabcdefab01"
@@ -3403,7 +3108,7 @@ def test_incremental_output_download_retries_failed_job_via_get_job(
         )
 
     # search_jobs returns only the abandoned job (in-window); the retried/deleted jobs are
-    # outside the window and only reachable via GetJob.
+    # outside the window and only reachable via BatchGetJob.
     abandoned_job = create_fake_job_list(1)[0]
     abandoned_job["jobId"] = abandoned_job_id
     abandoned_job["name"] = "Abandoned Job"
@@ -3423,18 +3128,10 @@ def test_incremental_output_download_retries_failed_job_via_get_job(
     retried_job["attachments"] = {"manifests": []}
     retried_job["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
 
-    def fake_get_job(farmId, queueId, jobId):
-        # Only the deleted job is gone; every other GetJob (retried job, plus any
-        # categorize-time lookups) resolves normally.
-        if jobId == deleted_job_id:
-            raise ClientError(
-                {"Error": {"Code": "ResourceNotFoundException", "Message": "gone"}}, "GetJob"
-            )
-        if jobId == retried_job_id:
-            return retried_job
-        return abandoned_job
-
-    deadline_mock.get_job.side_effect = fake_get_job
+    # Only the deleted job is gone; the retried job resolves normally.
+    deadline_mock.batch_get_job = MagicMock(
+        side_effect=mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, [retried_job])
+    )
 
     runner = CliRunner()
     with freeze_time(ISO_FREEZE_TIME):
@@ -3460,8 +3157,11 @@ def test_incremental_output_download_retries_failed_job_via_get_job(
     # fresh start. Without it (and with no checkpoint file) the run still bootstraps but
     # preserves the tracker, so the previously-failed jobs are retried.
     assert "retrying 2 previously failed jobs" in result.output, result.output
-    # The re-fetched job was pulled in via GetJob.
-    assert retried_job_id in [c.kwargs.get("jobId") for c in deadline_mock.get_job.call_args_list]
+    # Both tracked jobs outside the window are fetched in one BatchGetJob call.
+    deadline_mock.get_job.assert_not_called()
+    assert deadline_mock.batch_get_job.call_count == 1
+    requested = [i["jobId"] for i in deadline_mock.batch_get_job.call_args.kwargs["identifiers"]]
+    assert sorted(requested) == sorted([retried_job_id, deleted_job_id])
 
     # The abandoned job is suppressed even though search_jobs returned it in-window, so it
     # never reaches the status file as a download candidate.
@@ -3471,7 +3171,7 @@ def test_incremental_output_download_retries_failed_job_via_get_job(
             status = json.load(f)
         assert abandoned_job_id not in status["jobs"], status["jobs"]
 
-    # The deleted job was removed from the tracker (GetJob → ResourceNotFoundException), so
+    # The deleted job was removed from the tracker (ResourceNotFoundException), so
     # it stops being retried forever. The abandoned job's count is retained at the cap
     # rather than dropped, which is what keeps a timestamp-window rediscovery suppressed.
     with open(failed_jobs_file) as f:
@@ -3588,7 +3288,7 @@ def _run_manifest_plan(deadline_mock, checkpoint_dir, plans, downloader=None, fo
         job["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
 
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
     deadline_mock.list_sessions.return_value = {
         "sessions": [
             {
@@ -3668,14 +3368,13 @@ def _run_manifest_plan(deadline_mock, checkpoint_dir, plans, downloader=None, fo
     with (
         patch(
             "deadline.client.cli._incremental_download._download_all_manifests_with_absolute_paths",
-            side_effect=lambda queue, jobs, job_sessions, *a, **k: _for_fetched_jobs(
-                downloaded_manifests, job_sessions
-            ),
-        ),
-        patch(
-            "deadline.client.cli._incremental_download._get_manifests_to_download",
-            side_effect=lambda prefix, jobs, job_sessions, *a, **k: _for_fetched_jobs(
-                manifests_to_download, job_sessions
+            side_effect=_as_download_result(
+                lambda queue, jobs, job_sessions, *a, **k: _for_fetched_jobs(
+                    downloaded_manifests, job_sessions
+                ),
+                lambda prefix, jobs, job_sessions, *a, **k: _for_fetched_jobs(
+                    manifests_to_download, job_sessions
+                ),
             ),
         ),
         patch(
@@ -4012,7 +3711,7 @@ def test_incremental_output_download_status_file_shape_is_stable(
     assert bad_entry["tasks"][tasks[1]]["error_code"] == "PERMISSION_DENIED", bad_entry
 
 
-def test_incremental_output_download_transient_getjob_error_keeps_job_in_tracker(
+def test_incremental_output_download_transient_batch_get_job_error_keeps_job_in_tracker(
     fresh_deadline_config, deadline_mock, checkpoint_dir
 ):
     """A throttling or auth error while re-fetching a tracked job leaves it in the tracker.
@@ -4023,7 +3722,6 @@ def test_incremental_output_download_transient_getjob_error_keeps_job_in_tracker
     also not advance on a failure to even fetch the job, or a few throttles would burn the
     whole retry budget without a single download attempt.
     """
-    from botocore.exceptions import ClientError
 
     throttled_job_id = "job-0123456789abcdefabcdefabcdefab04"
     unauthorized_job_id = "job-0123456789abcdefabcdefabcdefab05"
@@ -4035,22 +3733,24 @@ def test_incremental_output_download_transient_getjob_error_keeps_job_in_tracker
 
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, [])
 
-    errors = {
-        throttled_job_id: ClientError(
-            {"Error": {"Code": "ThrottlingException", "Message": "slow down"}}, "GetJob"
-        ),
-        unauthorized_job_id: ClientError(
-            {"Error": {"Code": "AccessDeniedException", "Message": "denied"}}, "GetJob"
-        ),
+    error_codes = {
+        throttled_job_id: "ThrottlingException",
+        unauthorized_job_id: "AccessDeniedException",
     }
 
-    def fake_get_job(farmId, queueId, jobId):
-        raise errors[jobId]
+    def fake_batch_get_job(identifiers):
+        return {
+            "jobs": [],
+            "errors": [{**i, "code": error_codes[i["jobId"]], "message": "x"} for i in identifiers],
+        }
 
-    deadline_mock.get_job.side_effect = fake_get_job
+    deadline_mock.batch_get_job = MagicMock(side_effect=fake_batch_get_job)
 
     runner = CliRunner()
-    with freeze_time(ISO_FREEZE_TIME):
+    with (
+        freeze_time(ISO_FREEZE_TIME),
+        patch("deadline.client.cli._groups._batch_get._backoff_seconds", return_value=0),
+    ):
         result = runner.invoke(
             main,
             [
@@ -4071,6 +3771,8 @@ def test_incremental_output_download_transient_getjob_error_keeps_job_in_tracker
     # A control-plane error on the retry path must not fail the whole sync — the other jobs in
     # the run still have output to fetch.
     assert result.exit_code == 0, result.output
+    # The throttled job is retried within the run before it is left for the next run.
+    assert deadline_mock.batch_get_job.call_count == 3
     assert "retrying 2 previously failed jobs" in result.output, result.output
 
     with open(failed_jobs_file) as f:
@@ -4147,7 +3849,7 @@ def test_incremental_output_download_succeeded_task_with_no_output_is_not_a_fail
     mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
 
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
     deadline_mock.list_sessions.return_value = {
         "sessions": [
             {
@@ -4253,7 +3955,7 @@ def test_incremental_output_download_mixed_output_and_no_output_steps(
     mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
 
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
     deadline_mock.list_sessions.return_value = {
         "sessions": [
             {
@@ -4324,11 +4026,10 @@ def test_incremental_output_download_mixed_output_and_no_output_steps(
     with (
         patch(
             "deadline.client.cli._incremental_download._download_all_manifests_with_absolute_paths",
-            side_effect=lambda *a, **k: downloaded_manifests,
-        ),
-        patch(
-            "deadline.client.cli._incremental_download._get_manifests_to_download",
-            side_effect=lambda *a, **k: manifests_to_download,
+            side_effect=_as_download_result(
+                lambda *a, **k: downloaded_manifests,
+                lambda *a, **k: manifests_to_download,
+            ),
         ),
         patch(
             "deadline.client.cli._incremental_download._download_manifest_paths",
@@ -4532,7 +4233,7 @@ def test_incremental_output_download_json_mode_emits_no_debug_lines(
     }
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     runner = CliRunner()
     with freeze_time(ISO_FREEZE_TIME):
@@ -4629,7 +4330,7 @@ def test_incremental_output_download_json_mode_with_real_s3_download(
     }
     del mock_jobs[0]["endedAt"]
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     # One running session (no endedAt, so it passes the session threshold filter)
     # with two SUCCEEDED task-run session actions carrying output manifests.
@@ -5038,7 +4739,7 @@ def test_incremental_output_download_cross_os_path_mapping_with_per_task_attribu
     mock_jobs[0]["storageProfileId"] = MOCK_STORAGE_PROFILE_ID
     mock_jobs[0]["endedAt"] = datetime.fromisoformat(ISO_FREEZE_TIME)
     deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
-    deadline_mock.get_job = mock_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, mock_jobs)
 
     def mock_get_storage_profile_for_queue(farmId, queueId, storageProfileId):
         if storageProfileId == MOCK_STORAGE_PROFILE_ID:
@@ -5214,3 +4915,186 @@ def test_update_checkpoint_jobs_list_keeps_each_jobs_own_session_ended_timestamp
         "job-late": late,
         "job-running": None,
     }
+
+
+def _new_jobs_for_batch_get(count):
+    """Returns (search_results, full_jobs): SearchJobs results lack attachments, as the real
+    API's do, so every job needs a fetch. Jobs have no attachments, so no sessions are read."""
+    full_jobs = create_fake_job_list(count)
+    for i, job in enumerate(full_jobs):
+        job["name"] = f"Job {i}"
+        job["taskRunStatus"] = "READY"
+        job["taskRunStatusCounts"] = {"SUCCEEDED": 1, "READY": 1}
+        del job["endedAt"]
+        job["attachments"] = None
+    search_results = [{k: v for k, v in job.items() if k != "attachments"} for job in full_jobs]
+    return search_results, full_jobs
+
+
+def _read_checkpoint_jobs(checkpoint_dir):
+    path = os.path.join(
+        checkpoint_dir, f"{MOCK_QUEUE_ID}_ignore-storage-profiles_download_checkpoint.json"
+    )
+    with open(path) as f:
+        return {entry["job"]["jobId"]: entry["job"] for entry in json.load(f)["jobs"]}
+
+
+def test_incremental_output_download_fetches_new_jobs_with_batch_get_job(
+    fresh_deadline_config, deadline_mock, checkpoint_dir
+):
+    """A bootstrap with 250 new jobs fetches them in 3 BatchGetJob calls, not 250 GetJob calls."""
+    search_results, full_jobs = _new_jobs_for_batch_get(250)
+    deadline_mock.search_jobs = mock_search_jobs_for_set(
+        MOCK_FARM_ID, MOCK_QUEUE_ID, search_results
+    )
+    deadline_mock.batch_get_job = MagicMock(
+        side_effect=mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, full_jobs)
+    )
+
+    with freeze_time(ISO_FREEZE_TIME):
+        result = CliRunner().invoke(main, _sync_output_args(checkpoint_dir))
+
+    assert result.exit_code == 0, result.output
+    deadline_mock.get_job.assert_not_called()
+    batch_sizes = [len(c.kwargs["identifiers"]) for c in deadline_mock.batch_get_job.call_args_list]
+    assert batch_sizes == [100, 100, 50]
+    requested = {
+        i["jobId"]
+        for c in deadline_mock.batch_get_job.call_args_list
+        for i in c.kwargs["identifiers"]
+    }
+    assert requested == {job["jobId"] for job in full_jobs}
+    assert set(_read_checkpoint_jobs(checkpoint_dir)) == requested
+
+
+@pytest.mark.parametrize(
+    "code", ["ResourceNotFoundException", "AccessDeniedException", "ValidationException"]
+)
+def test_incremental_output_download_batch_get_job_error_fails_the_run(
+    fresh_deadline_config, deadline_mock, checkpoint_dir, code
+):
+    """A per-job error fails the run and saves no checkpoint, as a GetJob error did."""
+    search_results, full_jobs = _new_jobs_for_batch_get(2)
+    deadline_mock.search_jobs = mock_search_jobs_for_set(
+        MOCK_FARM_ID, MOCK_QUEUE_ID, search_results
+    )
+    failing_job_id = full_jobs[0]["jobId"]
+    good = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, [full_jobs[1]])
+
+    def fake_batch_get_job(identifiers):
+        response = good([i for i in identifiers if i["jobId"] != failing_job_id])
+        response["errors"].append(
+            {"farmId": MOCK_FARM_ID, "queueId": MOCK_QUEUE_ID, "jobId": failing_job_id}
+            | {"code": code, "message": "service says no"}
+        )
+        return response
+
+    deadline_mock.batch_get_job = fake_batch_get_job
+
+    with freeze_time(ISO_FREEZE_TIME):
+        result = CliRunner().invoke(main, _sync_output_args(checkpoint_dir))
+
+    assert result.exit_code != 0, result.output
+    assert f"({code}) when calling the BatchGetJob operation: service says no" in result.output
+    assert not os.path.exists(
+        os.path.join(
+            checkpoint_dir, f"{MOCK_QUEUE_ID}_ignore-storage-profiles_download_checkpoint.json"
+        )
+    )
+
+
+def test_batch_get_jobs_returns_jobs_in_the_get_job_shape():
+    """BatchGetJob adds farmId/queueId to each job. Dropping them keeps checkpoint job dicts
+    the same as before, so an existing checkpoint doesn't show a spurious diff."""
+    from deadline.client.cli._incremental_download import _batch_get_jobs
+
+    client = MagicMock()
+    client.batch_get_job.side_effect = mock_batch_get_job_for_set(
+        MOCK_FARM_ID, MOCK_QUEUE_ID, [{"jobId": MOCK_JOB_ID, "name": "Mock Job"}]
+    )
+    jobs, errors = _batch_get_jobs(client, MOCK_FARM_ID, MOCK_QUEUE_ID, [MOCK_JOB_ID, "job-gone"])
+    assert jobs == {MOCK_JOB_ID: {"jobId": MOCK_JOB_ID, "name": "Mock Job"}}
+    assert errors["job-gone"]["code"] == "ResourceNotFoundException"
+
+
+def test_batch_get_jobs_reports_a_job_missing_from_the_response():
+    """A job in neither "jobs" nor "errors" is reported as an error, so categorization never
+    tracks it without its attachments."""
+    from deadline.client.cli._incremental_download import _batch_get_jobs
+
+    client = MagicMock()
+    client.batch_get_job.return_value = {"jobs": [], "errors": []}
+    jobs, errors = _batch_get_jobs(client, MOCK_FARM_ID, MOCK_QUEUE_ID, [MOCK_JOB_ID])
+    assert jobs == {}
+    assert errors[MOCK_JOB_ID]["code"] == "MissingFromResponse"
+
+
+def test_batch_get_jobs_retries_a_transient_throttle():
+    from deadline.client.cli._incremental_download import _batch_get_jobs
+
+    identifier = {"farmId": MOCK_FARM_ID, "queueId": MOCK_QUEUE_ID, "jobId": MOCK_JOB_ID}
+    responses = iter(
+        [
+            {"jobs": [], "errors": [{**identifier, "code": "ThrottlingException", "message": "x"}]},
+            {"jobs": [{**identifier, "attachments": None}]},
+        ]
+    )
+    client = MagicMock()
+    client.batch_get_job.side_effect = lambda identifiers: next(responses)
+    with patch("deadline.client.cli._groups._batch_get._backoff_seconds", return_value=0):
+        jobs, errors = _batch_get_jobs(client, MOCK_FARM_ID, MOCK_QUEUE_ID, [MOCK_JOB_ID])
+    assert jobs == {MOCK_JOB_ID: {"jobId": MOCK_JOB_ID, "attachments": None}}
+    assert errors == {}
+    first, second = (c.kwargs["identifiers"] for c in client.batch_get_job.call_args_list)
+    assert first == second == [identifier]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        botocore.exceptions.ClientError(
+            {"Error": {"Code": "ThrottlingException", "Message": "slow down"}}, "BatchGetJob"
+        ),
+        botocore.exceptions.EndpointConnectionError(endpoint_url="https://deadline.example"),
+        RuntimeError("unexpected"),
+    ],
+)
+def test_incremental_output_download_batch_get_job_raising_on_retry_path_keeps_tracker(
+    fresh_deadline_config, deadline_mock, checkpoint_dir, error
+):
+    """Any failure while re-fetching tracked jobs leaves every job tracked at its count, and
+    the run still succeeds, as with GetJob."""
+    tracked = {"job-0123456789abcdefabcdefabcdefab06": 1, "job-0123456789abcdefabcdefabcdefab07": 3}
+    failed_jobs_file = os.path.join(
+        checkpoint_dir, f"{MOCK_QUEUE_ID}_ignore-storage-profiles_failed_jobs.json"
+    )
+    with open(failed_jobs_file, "w") as f:
+        json.dump(tracked, f)
+    deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, [])
+    deadline_mock.batch_get_job = MagicMock(side_effect=error)
+
+    with freeze_time(ISO_FREEZE_TIME):
+        result = CliRunner().invoke(main, _sync_output_args(checkpoint_dir))
+
+    assert result.exit_code == 0, result.output
+    with open(failed_jobs_file) as f:
+        assert json.load(f) == tracked
+
+
+def test_incremental_output_download_batch_get_job_error_raises_the_modeled_exception(
+    fresh_deadline_config, deadline_mock, checkpoint_dir
+):
+    """Categorization raises the same botocore exception class GetJob raised for the code."""
+    search_results, _ = _new_jobs_for_batch_get(1)
+    deadline_mock.search_jobs = mock_search_jobs_for_set(
+        MOCK_FARM_ID, MOCK_QUEUE_ID, search_results
+    )
+    deadline_mock.batch_get_job = mock_batch_get_job_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, [])
+
+    with freeze_time(ISO_FREEZE_TIME):
+        result = CliRunner().invoke(main, _sync_output_args(checkpoint_dir))
+
+    assert result.exit_code != 0
+    assert (
+        "ResourceNotFoundException: An error occurred (ResourceNotFoundException)" in result.output
+    )
