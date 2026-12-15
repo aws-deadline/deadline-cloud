@@ -1,22 +1,26 @@
-name: Dependabot auto-approve
+# Thin caller for the central auto-approve workflow in aws-deadline/.github.
+#
+# Approves Dependabot PRs and enables auto-merge, so GitHub merges them once
+# the required checks and reviews pass. PRs touching files that CODEOWNERS
+# assigns to a team still wait for a code owner. Behaviour is configured
+# centrally; inputs here only opt this repo in or out of each kind of
+# auto-approval.
+name: Auto Approve
+
 on: pull_request
 
-permissions:
-  pull-requests: write
+# Cancel an in-flight run when the PR is updated again.
+concurrency:
+  group: auto-approve-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
 
 jobs:
-  dependabot:
-    runs-on: ubuntu-latest
-    # canonical dependabot auto-approve pattern; the job only has pull-requests: write and runs Dependabot's own metadata action
-    if: ${{ github.actor == 'dependabot[bot]' }} # zizmor: ignore[bot-conditions]
-    steps:
-      - name: Dependabot metadata
-        id: metadata
-        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
-        with:
-          github-token: "${{ secrets.GITHUB_TOKEN }}"
-      - name: Approve a PR
-        run: gh pr review --approve "$PR_URL"
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  auto-approve:
+    uses: aws-deadline/.github/.github/workflows/reusable_auto_approve.yml@mainline
+    # The ceiling for the called workflow, whose jobs each declare only what
+    # they need.
+    permissions:
+      contents: write # enable auto-merge
+      pull-requests: write # approve the PR
