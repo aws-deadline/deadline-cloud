@@ -21,6 +21,7 @@ DEPENDENCIES = [
     "s3transfer",
     "six",
     "typing_extensions",
+    "tzdata",
     "urllib3",
     "xxhash",
     # PySide6/shiboken6 are NOT listed here because the auto-generated
