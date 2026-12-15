@@ -161,3 +161,67 @@ def test_build_trace_events_skips_session_without_started_at():
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+_FARM = "farm-0123456789abcdefabcdefabcdefabcd"
+_QUEUE = "queue-0123456789abcdefabcdefabcdefabcd"
+_JOB = "job-0123456789abcdefabcdefabcdefabcd"
+_STEP = "step-0123456789abcdefabcdefabcdefabcd"
+_TASKS = [f"task-0123456789abcdefabcdefabcdefabcd-{i}" for i in range(2)]
+
+
+def _sessions_running(tasks):
+    return [
+        {"actions": [{"definition": {"taskRun": {"stepId": _STEP, "taskId": task_id}}}]}
+        for task_id in tasks
+    ]
+
+
+def _fake_deadline():
+    from unittest.mock import MagicMock
+
+    deadline = MagicMock()
+    deadline.batch_get_step.side_effect = lambda identifiers: {
+        "steps": [{**i, "name": "Step"} for i in identifiers],
+        "errors": [],
+    }
+    deadline.batch_get_task.side_effect = lambda identifiers: {
+        "tasks": [dict(i) for i in identifiers if i["taskId"] == _TASKS[0]],
+        "errors": [
+            {**i, "code": "ResourceNotFoundException", "message": "task gone"}
+            for i in identifiers
+            if i["taskId"] != _TASKS[0]
+        ],
+    }
+    return deadline
+
+
+def test_fetch_steps_and_tasks_warns_about_items_it_cannot_get(capsys):
+    from deadline.client.cli._groups._trace_schedule import _fetch_steps_and_tasks
+
+    deadline = _fake_deadline()
+    steps, tasks = _fetch_steps_and_tasks(deadline, _FARM, _QUEUE, _JOB, _sessions_running(_TASKS))
+
+    assert steps == {_STEP: {"stepId": _STEP, "name": "Step"}}
+    assert tasks == {_TASKS[0]: {"taskId": _TASKS[0]}}
+    assert deadline.batch_get_step.call_count == 1
+    assert deadline.batch_get_task.call_count == 1
+    err = capsys.readouterr().err
+    assert "could not retrieve 1 task(s)" in err
+    assert "ResourceNotFoundException: task gone" in err
+
+
+def test_fetch_steps_and_tasks_raises_when_a_whole_call_fails():
+    from botocore.exceptions import ClientError
+
+    from deadline.client.cli._groups._trace_schedule import _fetch_steps_and_tasks
+
+    deadline = _fake_deadline()
+    denied = ClientError(
+        {"Error": {"Code": "AccessDeniedException", "Message": "no"}}, "BatchGetStep"
+    )
+    deadline.batch_get_step.side_effect = denied
+
+    with pytest.raises(ClientError) as raised:
+        _fetch_steps_and_tasks(deadline, _FARM, _QUEUE, _JOB, _sessions_running(_TASKS))
+    assert raised.value is denied

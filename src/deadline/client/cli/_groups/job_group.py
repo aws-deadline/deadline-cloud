@@ -20,6 +20,7 @@ import textwrap
 import click
 from botocore.exceptions import ClientError
 
+from ...api._batch import BatchFuture, deadline_batch, gather
 from ...api._session import _modified_logging_level, _resolve_region
 from ....job_attachments.models import (
     FileConflictResolution,
@@ -468,64 +469,73 @@ def job_requeue_tasks(run_status: Optional[list[str]], **args):
             sys.exit(1)
         click.echo("Requeuing tasks...")
 
-    total_count_requeued = 0
     # Use a paginator to get all the steps
     paginator = deadline_client.get_paginator("list_steps")
     steps = []
     for page in paginator.paginate(farmId=farm_id, queueId=queue_id, jobId=job_id):
         steps.extend(page["steps"])
 
-    # For each step, requeue all the tasks matching the run statuses
-    for step in steps:
-        click.echo(f"\nStep: {step['name']} ({step['stepId']})")
-        step_task_count_to_requeue = sum(
-            count for name, count in step["taskRunStatusCounts"].items() if name in run_status_set
-        )
-        summary_task_count_by_status = ", ".join(
-            f"{count} {name} tasks"
-            for name, count in step["taskRunStatusCounts"].items()
-            if name in run_status_set and count != 0
-        )
-        summary_tasks_message = f"{step_task_count_to_requeue} total tasks"
-        if step_task_count_to_requeue == 0:
-            click.echo("  Step has no tasks to requeue.")
-            continue
-        else:
-            click.echo(
-                f"  Requeuing an estimated {summary_tasks_message} ({summary_task_count_by_status})..."
+    requeues: dict[tuple[str, str], BatchFuture] = {}
+    with deadline_batch(deadline_client_for_requeues, farm_id=farm_id, queue_id=queue_id) as batch:
+        # For each step, requeue all the tasks matching the run statuses
+        for step in steps:
+            click.echo(f"\nStep: {step['name']} ({step['stepId']})")
+            step_task_count_to_requeue = sum(
+                count
+                for name, count in step["taskRunStatusCounts"].items()
+                if name in run_status_set
             )
+            summary_task_count_by_status = ", ".join(
+                f"{count} {name} tasks"
+                for name, count in step["taskRunStatusCounts"].items()
+                if name in run_status_set and count != 0
+            )
+            summary_tasks_message = f"{step_task_count_to_requeue} total tasks"
+            if step_task_count_to_requeue == 0:
+                click.echo("  Step has no tasks to requeue.")
+                continue
+            else:
+                click.echo(
+                    f"  Requeuing an estimated {summary_tasks_message} ({summary_task_count_by_status})..."
+                )
 
-        paginator = deadline_client.get_paginator("list_tasks")
-        for page in paginator.paginate(
-            farmId=farm_id, queueId=queue_id, jobId=job_id, stepId=step["stepId"]
-        ):
-            for task in page["tasks"]:
-                if task["runStatus"].upper() in run_status_set:
-                    parameters = task.get("parameters", {})
-                    if parameters:
-                        task_summary = (
-                            ",".join(
-                                f"{param}={list(parameters[param].values())[0]}"
-                                for param in parameters
+            paginator = deadline_client.get_paginator("list_tasks")
+            for page in paginator.paginate(
+                farmId=farm_id, queueId=queue_id, jobId=job_id, stepId=step["stepId"]
+            ):
+                for task in page["tasks"]:
+                    if task["runStatus"].upper() in run_status_set:
+                        parameters = task.get("parameters", {})
+                        if parameters:
+                            task_summary = (
+                                ",".join(
+                                    f"{param}={list(parameters[param].values())[0]}"
+                                    for param in parameters
+                                )
+                                + f" ({task['taskId']})"
                             )
-                            + f" ({task['taskId']})"
+                        else:
+                            task_summary = task["taskId"]
+                        click.echo(f"    {task['runStatus']} {task_summary}")
+                        # Requeue means to set the target run status to PENDING. If a task has no dependencies,
+                        # it will switch to READY immediately.
+                        requeues[(step["stepId"], task["taskId"])] = batch.update_task(
+                            job_id, step["stepId"], task["taskId"], targetRunStatus="PENDING"
                         )
-                    else:
-                        task_summary = task["taskId"]
-                    click.echo(f"    {task['runStatus']} {task_summary}")
-                    # Requeue means to set the target run status to PENDING. If a task has no dependencies,
-                    # it will switch to READY immediately.
-                    deadline_client_for_requeues.update_task(
-                        farmId=farm_id,
-                        queueId=queue_id,
-                        jobId=job_id,
-                        stepId=step["stepId"],
-                        taskId=task["taskId"],
-                        targetRunStatus="PENDING",
-                    )
-                    total_count_requeued += 1
 
-    click.echo(f"\nRequeued a total of {total_count_requeued} tasks.")
+        _, failures = gather(requeues)
+
+    click.echo(f"\nRequeued a total of {len(requeues) - len(failures)} tasks.")
+    if failures:
+        lines = [
+            f"  {step_id} {task_id}: {error}"
+            for (step_id, task_id), error in list(failures.items())[:10]
+        ]
+        if len(failures) > 10:
+            lines.append(f"  ... and {len(failures) - 10} more.")
+        raise DeadlineOperationError(
+            f"Failed to requeue {len(failures)} tasks:\n" + "\n".join(lines)
+        )
 
 
 def _prompt_for_os_mismatch_roots(

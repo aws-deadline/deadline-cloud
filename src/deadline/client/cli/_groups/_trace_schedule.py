@@ -3,9 +3,8 @@
 """
 The ``deadline job trace-schedule`` command.
 
-Uses the Deadline Cloud batch-get APIs (BatchGetStep, BatchGetTask) via the
-``_batch_get`` helper to avoid a per-task / per-step round-trip for large
-jobs.
+Uses the Deadline Cloud batch-get APIs (BatchGetStep, BatchGetTask) via
+``deadline_batch`` to avoid a per-task / per-step round-trip for large jobs.
 """
 
 from __future__ import annotations
@@ -21,7 +20,7 @@ from ...config import config_file
 from ...exceptions import DeadlineOperationError
 from .._common import _apply_cli_options_to_config, _cli_object_repr, _handle_error
 from .._main import ContextTrackingCommand
-from ._batch_get import batch_get
+from ...api._batch import deadline_batch, error_code, gather
 
 
 @click.command(name="trace-schedule", cls=ContextTrackingCommand)
@@ -153,53 +152,36 @@ def _fetch_steps_and_tasks(deadline, farm_id, queue_id, job_id, sessions):
                 task_refs.add((step_id, task_id))
 
     click.echo(f"Getting {len(step_ids)} step(s) via BatchGetStep...")
-    steps, step_errors = batch_get(
-        deadline=deadline,
-        operation="batch_get_step",
-        identifiers=[
-            {"farmId": farm_id, "queueId": queue_id, "jobId": job_id, "stepId": s} for s in step_ids
-        ],
-        key_fn=lambda item: item["stepId"],
-        items_field="steps",
-        id_fields=("farmId", "queueId", "jobId", "stepId"),
-    )
-    _warn_on_errors("step", step_errors)
-
     click.echo(f"Getting {len(task_refs)} task(s) via BatchGetTask...")
-    tasks, task_errors = batch_get(
-        deadline=deadline,
-        operation="batch_get_task",
-        identifiers=[
-            {
-                "farmId": farm_id,
-                "queueId": queue_id,
-                "jobId": job_id,
-                "stepId": step_id,
-                "taskId": task_id,
-            }
-            for step_id, task_id in task_refs
-        ],
-        key_fn=lambda item: item["taskId"],
-        items_field="tasks",
-        id_fields=("farmId", "queueId", "jobId", "stepId", "taskId"),
-    )
-    _warn_on_errors("task", task_errors)
-
+    with deadline_batch(deadline, farm_id=farm_id, queue_id=queue_id) as batch:
+        step_futures = {step_id: batch.get_step(job_id, step_id) for step_id in step_ids}
+        task_futures = {
+            task_id: batch.get_task(job_id, step_id, task_id) for step_id, task_id in task_refs
+        }
+    steps = _results_or_warn("step", step_futures)
+    tasks = _results_or_warn("task", task_futures)
     return steps, tasks
 
 
-def _warn_on_errors(resource_type: str, errors: list[dict]) -> None:
-    if not errors:
-        return
-    click.echo(
-        f"Warning: could not retrieve {len(errors)} {resource_type}(s); "
-        "the trace will exclude their details.",
-        err=True,
-    )
-    for err in errors[:5]:
-        click.echo(f"  {err.get('code')}: {err.get('message', '')}", err=True)
-    if len(errors) > 5:
-        click.echo(f"  ... and {len(errors) - 5} more.", err=True)
+def _results_or_warn(resource_type: str, futures: dict) -> dict:
+    """Returns the fetched items. Warns about items that failed, and raises if a whole call
+    failed."""
+    results, errors = gather(futures)
+    for key, error in errors.items():
+        if futures[key].call_failed:
+            raise error
+    if errors:
+        click.echo(
+            f"Warning: could not retrieve {len(errors)} {resource_type}(s); "
+            "the trace will exclude their details.",
+            err=True,
+        )
+        for error in list(errors.values())[:5]:
+            message = getattr(error, "response", {}).get("Error", {}).get("Message", "")
+            click.echo(f"  {error_code(error)}: {message}", err=True)
+        if len(errors) > 5:
+            click.echo(f"  ... and {len(errors) - 5} more.", err=True)
+    return results
 
 
 def _attach_steps_and_tasks(sessions, steps, tasks):
