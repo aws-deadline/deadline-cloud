@@ -101,6 +101,10 @@ _ATTRIBUTIONS_ALLOW_LIST = {
         "license_sha256": "3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf",
         "spdx": _PSF_2_0,
     },
+    "tzdata": {
+        "license_sha256": "df58f69ea88683035d720b5375bcef0cf5aeaa98a1d098d572e0992c378deb46",
+        "spdx": _APACHE_2_0,
+    },
     "urllib3": {
         "license_sha256": "130e3a64d5fdd5d096a752694634a7d9df284469de86e5732100268041e3d686",
         "license_sha256_3.9": "c37bf186e27cf9dbe9619e55edfe3cea7b30091ceb3da63c7dacbe0e6d77907b",
