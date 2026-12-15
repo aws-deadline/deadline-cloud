@@ -1,3 +1,12 @@
+## 0.61.1 (2026-12-15)
+
+### Features
+* The storage profile selector has moved from the submitter's Shared job settings tab to the Farm settings group in the Settings dialog. It now always appears there and lists the default queue's storage profiles for your operating system, or appears empty when the queue has none. Your selection is saved when you click OK or Apply. (#1462)
+* `deadline queue sync-output` now fetches job details 100 jobs per call with `BatchGetJob` instead of one `GetJob` call per job. First runs, or runs after a lost checkpoint, over thousands of jobs finish much faster and no longer look hung because of throttling. Error handling hasn't changed. (#1467)
+
+### Bug Fixes
+* Job submission no longer reports a failure when `GetJob` is throttled while waiting for a new job to finish creating. Before, a job could be created and run while the submission was reported as failed, and retrying the submission created a duplicate job. The submitter now backs off and polls again within its existing timeout. (#1466)
+* Updated the bundled Deadline Cloud service model to botocore 1.45.0. On Python 3.9, where the client uses this bundled copy, you can now use the new service fields and shapes, such as multi-region configuration. (#1470)
 ## 0.61.0 (2026-12-03)
 
 ### Bug Fixes
