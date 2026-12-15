@@ -530,7 +530,19 @@ class TestDeadlineStorageProfileListComboBoxController:
         mock_cf.get_setting.side_effect = get_setting_side_effect
         widget.refresh_list()
 
-        mock_refresh.assert_called_once_with(farm_id="farm-123", queue_id="queue-456")
+        mock_refresh.assert_called_once_with(
+            farm_id="farm-123", queue_id="queue-456", config=widget.config
+        )
+
+    @patch.object(DeadlineUIController, "set_config")
+    def test_set_config_leaves_controller_config_alone(self, mock_set_config, qtbot):
+        """The config dialog's unsaved copy must not leak into other windows' fetches."""
+        widget = DeadlineStorageProfileListComboBoxController()
+        qtbot.addWidget(widget)
+
+        widget.set_config(ConfigParser())
+
+        mock_set_config.assert_not_called()
 
     def test_handle_list_update_populates_profiles(self, qtbot):
         """Test that _handle_list_update populates storage profiles."""

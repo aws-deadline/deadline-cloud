@@ -37,7 +37,7 @@
   "Job submission settings": "ジョブ送信設定",
   "Default farm": "デフォルトファーム",
   "Default queue": "デフォルトキュー",
-  "Default storage profile": "デフォルトストレージプロファイル",
+  "Storage profile": "ストレージプロファイル",
   "Delete": "削除",
   "Description": "説明",
   "Dismiss": "閉じる",
