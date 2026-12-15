@@ -1,47 +1,14 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
-"""
-Private helper that sends single-item Deadline Cloud requests through the batch APIs.
-
-::
-
-    with deadline_batch(deadline, farm_id=farm_id, queue_id=queue_id) as batch:
-        jobs = {job_id: batch.get_job(job_id) for job_id in job_ids}
-        for job_id, job in jobs.items():
-            print(job.result()["name"])
-
-Each request returns a ``BatchFuture``. Its ``result()`` matches the single-item API: the
-item in the Get* response shape, ``None`` for an update, or the same modeled ``ClientError``
-the single-item call raises.
-
-An operation takes effect at some point between when it is queued and when its ``result()``
-returns. To order two operations, resolve the first before queueing the second.
-
-Requests are sent:
-
-* when 100 are pending for one operation,
-* when ``result()`` or ``exception()`` is called on an unsent future, which sends every
-  pending request,
-* when the ``with`` block exits normally.
-
-Queueing two updates to the same item while the first is unsent raises ``ValueError``.
-Queueing a get for an item that already has an unsent get returns the same future.
-
-If the block raises, unsent requests are dropped and their futures raise
-``BatchCancelledError``. If it exits normally, failed updates whose future was never checked
-are raised together as ``BatchErrors``.
-
-Per-item throttling and internal errors are retried with backoff while sending, so resolving
-one future can wait on retries for other items. If a whole call fails, every request in that
-call gets its exception. A context is not thread-safe.
-"""
+"""Sends single-item Deadline Cloud requests through the batch APIs. See
+[deadline_batch][deadline.client.api.deadline_batch]."""
 
 from __future__ import annotations
 
 import time
 from collections import Counter
 from dataclasses import dataclass
-from typing import Any, Callable, Hashable, Iterator, Mapping, Optional, TypeVar
+from typing import Any, Hashable, Iterator, Mapping, Optional, TypeVar
 
 from botocore.exceptions import BotoCoreError, ClientError
 from typing_extensions import Self
@@ -57,6 +24,10 @@ MISSING_FROM_RESPONSE = "MissingFromResponse"
 def _backoff_seconds(attempt: int) -> float:
     # 0.5, 1.0, 2.0, ...
     return 0.5 * (2**attempt)
+
+
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
 
 
 @dataclass(frozen=True)
@@ -215,7 +186,9 @@ class BatchFuture:
 _K = TypeVar("_K", bound=Hashable)
 
 
-def gather(futures: Mapping[_K, BatchFuture]) -> tuple[dict[_K, Any], dict[_K, BaseException]]:
+def gather_batch_results(
+    futures: Mapping[_K, BatchFuture],
+) -> tuple[dict[_K, Any], dict[_K, BaseException]]:
     """Resolves ``futures`` and splits them into ``(results, errors)`` with the same keys."""
     results: dict[_K, Any] = {}
     errors: dict[_K, BaseException] = {}
@@ -243,7 +216,8 @@ def _chunks(items: list, size: int) -> Iterator[list]:
 class DeadlineBatch:
     """Queues Deadline Cloud requests and sends them through the batch APIs.
 
-    Create one with ``deadline_batch``; see the module docstring for the contract.
+    Create one with [deadline_batch][deadline.client.api.deadline_batch], which describes the
+    contract.
     """
 
     def __init__(
@@ -253,7 +227,6 @@ class DeadlineBatch:
         farm_id: str,
         queue_id: Optional[str] = None,
         max_attempts: int = 3,
-        sleep: Callable[[float], None] = time.sleep,
     ):
         self._deadline = deadline
         self._farm_id = farm_id
@@ -261,7 +234,6 @@ class DeadlineBatch:
         if max_attempts < 1:
             raise ValueError("max_attempts must be at least 1.")
         self._max_attempts = max_attempts
-        self._sleep = sleep
         self._pending: dict[_Operation, dict[tuple, BatchFuture]] = {}
         self._updates: list[BatchFuture] = []
         self._calls: Counter[str] = Counter()
@@ -394,7 +366,7 @@ class DeadlineBatch:
             if not retries:
                 return
             if attempt + 1 < self._max_attempts:
-                self._sleep(_backoff_seconds(attempt))
+                _sleep(_backoff_seconds(attempt))
                 remaining = [future for future, _ in retries]
         for future, error in retries:
             future._finish(error=self._client_error(operation, error, future))
@@ -471,17 +443,61 @@ def deadline_batch(
     farm_id: str,
     queue_id: Optional[str] = None,
     max_attempts: int = 3,
-    sleep: Callable[[float], None] = time.sleep,
 ) -> DeadlineBatch:
-    """Returns a context that sends Deadline Cloud requests through the batch APIs.
+    """Returns a context that queues single-item Deadline Cloud requests and sends them through
+    the batch APIs, such as [deadline:BatchGetJob] and [deadline:BatchUpdateTask], up to 100
+    per call.
+
+    ```python
+    from deadline.client import api
+
+    deadline = api.get_boto3_client("deadline")
+    with api.deadline_batch(deadline, farm_id=farm_id, queue_id=queue_id) as batch:
+        jobs = {job_id: batch.get_job(job_id) for job_id in job_ids}
+        for job_id in failed_task_ids:
+            batch.update_task(job_id, step_id, task_id, targetRunStatus="PENDING")
+    for job_id, job in jobs.items():
+        print(job.result()["name"])
+    ```
+
+    Each request returns a [BatchFuture][deadline.client.api.BatchFuture]. Its `result()`
+    matches the single-item API: the item in the Get* response shape, `None` for an update, or
+    the same modeled `ClientError` the single-item call raises. An item that is in neither the
+    items nor the errors of a response raises a `ClientError` with the code
+    `MissingFromResponse`.
+
+    An operation takes effect at some point between when it is queued and when its `result()`
+    returns. To order two operations, resolve the first before queueing the second.
+
+    Requests are sent:
+
+    * when 100 are pending for one operation,
+    * when `result()` or `exception()` is called on an unsent future, which sends every
+      pending request,
+    * when the `with` block exits normally.
+
+    Queueing two updates to the same item while the first is unsent raises `ValueError`.
+    Queueing a get for an item that already has an unsent get returns the same future.
+
+    If the block raises, unsent requests are dropped and their futures raise
+    [BatchCancelledError][deadline.client.api.BatchCancelledError]. If it exits normally,
+    failed updates whose future was never checked are raised together as
+    [BatchErrors][deadline.client.api.BatchErrors].
+
+    Per-item throttling and internal errors are retried with backoff while sending, so
+    resolving one future can wait on retries for other items. If a whole call fails, every
+    request in that call gets its exception and `call_failed` is `True`. A context is not
+    thread-safe.
+
+    [deadline:BatchGetJob]: https://docs.aws.amazon.com/deadline-cloud/latest/APIReference/API_BatchGetJob.html
+    [deadline:BatchUpdateTask]: https://docs.aws.amazon.com/deadline-cloud/latest/APIReference/API_BatchUpdateTask.html
 
     Args:
-        deadline: boto3 deadline client.
+        deadline: boto3 deadline client, for example from
+            [get_boto3_client][deadline.client.api.get_boto3_client].
         farm_id: Farm for every request.
-        queue_id: Queue for job, step, task, session and session action requests.
+        queue_id: Queue for job, step, task, session and session action requests. Worker
+            requests don't need it.
         max_attempts: Attempts per item for throttling and internal errors, including the first.
-        sleep: Sleep function, overridable for tests.
     """
-    return DeadlineBatch(
-        deadline, farm_id=farm_id, queue_id=queue_id, max_attempts=max_attempts, sleep=sleep
-    )
+    return DeadlineBatch(deadline, farm_id=farm_id, queue_id=queue_id, max_attempts=max_attempts)

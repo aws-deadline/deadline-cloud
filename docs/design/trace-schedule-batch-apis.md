@@ -1,5 +1,9 @@
 # `deadline job trace-schedule` — batch-API design
 
+> The `_batch_get` helper described here is replaced by the public
+> `deadline.client.api.deadline_batch` context, which trace-schedule, `queue sync-output` and
+> `job requeue-tasks` use.
+
 ## Summary
 
 `deadline job trace-schedule` uses the Deadline Cloud batch-get APIs
