@@ -5,7 +5,7 @@ Tests for the CLI job commands.
 """
 
 import pytest
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch
 
 import click
 from click.testing import CliRunner
@@ -94,7 +94,14 @@ def add_mocks_for_job_requeue_tasks(deadline_mock):
             },
         ]
     }
-    deadline_mock.update_task.return_value = {}
+    deadline_mock.batch_update_task.return_value = {"errors": []}
+
+
+def _requeued_tasks(deadline_mock):
+    """The task updates sent to BatchUpdateTask, in order, across all calls."""
+    return [
+        task for c in deadline_mock.batch_update_task.call_args_list for task in c.kwargs["tasks"]
+    ]
 
 
 def test_cli_job_requeue_tasks(fresh_deadline_config, deadline_mock):
@@ -147,8 +154,8 @@ Requeued a total of 3 tasks.
     mock_confirm.assert_called_once_with(
         "Are you sure you want to requeue these tasks?", default=None
     )
-    assert deadline_mock.update_task.call_args_list == [
-        call(
+    assert _requeued_tasks(deadline_mock) == [
+        dict(
             farmId=MOCK_FARM_ID,
             queueId=MOCK_QUEUE_ID,
             jobId=MOCK_JOB_ID,
@@ -156,7 +163,7 @@ Requeued a total of 3 tasks.
             taskId=f"{MOCK_TASK_ID_PREFIX}-1",
             targetRunStatus="PENDING",
         ),
-        call(
+        dict(
             farmId=MOCK_FARM_ID,
             queueId=MOCK_QUEUE_ID,
             jobId=MOCK_JOB_ID,
@@ -164,7 +171,7 @@ Requeued a total of 3 tasks.
             taskId=f"{MOCK_TASK_ID_PREFIX}-2",
             targetRunStatus="PENDING",
         ),
-        call(
+        dict(
             farmId=MOCK_FARM_ID,
             queueId=MOCK_QUEUE_ID,
             jobId=MOCK_JOB_ID,
@@ -217,7 +224,7 @@ No tasks were requeued.
     mock_confirm.assert_called_once_with(
         "Are you sure you want to requeue these tasks?", default=None
     )
-    assert deadline_mock.update_task.call_args_list == []
+    assert _requeued_tasks(deadline_mock) == []
 
 
 @pytest.mark.parametrize(
@@ -277,8 +284,8 @@ Step: Step Name ({MOCK_STEP_ID})
 Requeued a total of 1 tasks.
 """
     )
-    assert deadline_mock.update_task.call_args_list == [
-        call(
+    assert _requeued_tasks(deadline_mock) == [
+        dict(
             farmId=MOCK_FARM_ID,
             queueId=MOCK_QUEUE_ID,
             jobId=MOCK_JOB_ID,
@@ -384,8 +391,8 @@ Step: Step Name ({MOCK_STEP_ID})
 Requeued a total of 2 tasks.
 """
     )
-    assert deadline_mock.update_task.call_args_list == [
-        call(
+    assert _requeued_tasks(deadline_mock) == [
+        dict(
             farmId=MOCK_FARM_ID,
             queueId=MOCK_QUEUE_ID,
             jobId=MOCK_JOB_ID,
@@ -393,7 +400,7 @@ Requeued a total of 2 tasks.
             taskId=f"{MOCK_TASK_ID_PREFIX}-2",
             targetRunStatus="PENDING",
         ),
-        call(
+        dict(
             farmId=MOCK_FARM_ID,
             queueId=MOCK_QUEUE_ID,
             jobId=MOCK_JOB_ID,
@@ -401,4 +408,70 @@ Requeued a total of 2 tasks.
             taskId=f"{MOCK_TASK_ID_PREFIX}-3",
             targetRunStatus="PENDING",
         ),
+    ]
+
+
+def _invoke_requeue_tasks():
+    with patch.object(click, "confirm", return_value=True):
+        return CliRunner().invoke(
+            main,
+            [
+                "job",
+                "requeue-tasks",
+                "--farm-id",
+                MOCK_FARM_ID,
+                "--queue-id",
+                MOCK_QUEUE_ID,
+                "--job-id",
+                MOCK_JOB_ID,
+            ],
+        )
+
+
+def test_cli_job_requeue_tasks_reports_tasks_that_failed_to_requeue(
+    fresh_deadline_config, deadline_mock
+):
+    """A task that BatchUpdateTask rejects isn't counted, and the command fails naming it."""
+    add_mocks_for_job_requeue_tasks(deadline_mock)
+    rejected_task_id = f"{MOCK_TASK_ID_PREFIX}-2"
+
+    def fake_batch_update_task(tasks, **_):
+        return {
+            "errors": [
+                {**task, "code": "ConflictException", "message": "task is locked"}
+                for task in tasks
+                if task["taskId"] == rejected_task_id
+            ]
+        }
+
+    deadline_mock.batch_update_task.side_effect = fake_batch_update_task
+
+    result = _invoke_requeue_tasks()
+
+    assert result.exit_code != 0, result.output
+    assert "Requeued a total of 2 tasks." in result.output
+    assert "Failed to requeue 1 tasks:" in result.output
+    assert f"{MOCK_STEP_ID} {rejected_task_id}" in result.output
+    assert "task is locked" in result.output
+    assert deadline_mock.batch_update_task.call_count == 1
+
+
+def test_cli_job_requeue_tasks_sends_100_tasks_per_call(fresh_deadline_config, deadline_mock):
+    add_mocks_for_job_requeue_tasks(deadline_mock)
+    deadline_mock.get_job.return_value["taskRunStatusCounts"] = {"FAILED": 250}
+    deadline_mock.list_steps.return_value["steps"][0]["taskRunStatusCounts"] = {"FAILED": 250}
+    deadline_mock.list_tasks.return_value = {
+        "tasks": [
+            {"taskId": f"{MOCK_TASK_ID_PREFIX}-{i}", "runStatus": "FAILED"} for i in range(250)
+        ]
+    }
+
+    result = _invoke_requeue_tasks()
+
+    assert result.exit_code == 0, result.output
+    assert "Requeued a total of 250 tasks." in result.output
+    assert [len(c.kwargs["tasks"]) for c in deadline_mock.batch_update_task.call_args_list] == [
+        100,
+        100,
+        50,
     ]

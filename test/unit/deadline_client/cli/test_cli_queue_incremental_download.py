@@ -16,6 +16,7 @@ import boto3
 from freezegun import freeze_time
 import click
 from click.testing import CliRunner
+from deadline.client.api._batch import error_code
 from deadline.client.cli import main
 from deadline.client.cli._groups import queue_group
 import psutil
@@ -3749,7 +3750,7 @@ def test_incremental_output_download_transient_batch_get_job_error_keeps_job_in_
     runner = CliRunner()
     with (
         freeze_time(ISO_FREEZE_TIME),
-        patch("deadline.client.cli._groups._batch_get._backoff_seconds", return_value=0),
+        patch("deadline.client.api._batch._backoff_seconds", return_value=0),
     ):
         result = runner.invoke(
             main,
@@ -5012,9 +5013,9 @@ def test_batch_get_jobs_returns_jobs_in_the_get_job_shape():
     client.batch_get_job.side_effect = mock_batch_get_job_for_set(
         MOCK_FARM_ID, MOCK_QUEUE_ID, [{"jobId": MOCK_JOB_ID, "name": "Mock Job"}]
     )
-    jobs, errors = _batch_get_jobs(client, MOCK_FARM_ID, MOCK_QUEUE_ID, [MOCK_JOB_ID, "job-gone"])
-    assert jobs == {MOCK_JOB_ID: {"jobId": MOCK_JOB_ID, "name": "Mock Job"}}
-    assert errors["job-gone"]["code"] == "ResourceNotFoundException"
+    jobs = _batch_get_jobs(client, MOCK_FARM_ID, MOCK_QUEUE_ID, [MOCK_JOB_ID, "job-gone"])
+    assert jobs[MOCK_JOB_ID].result() == {"jobId": MOCK_JOB_ID, "name": "Mock Job"}
+    assert error_code(jobs["job-gone"].exception() or Exception()) == "ResourceNotFoundException"
 
 
 def test_batch_get_jobs_reports_a_job_missing_from_the_response():
@@ -5024,9 +5025,8 @@ def test_batch_get_jobs_reports_a_job_missing_from_the_response():
 
     client = MagicMock()
     client.batch_get_job.return_value = {"jobs": [], "errors": []}
-    jobs, errors = _batch_get_jobs(client, MOCK_FARM_ID, MOCK_QUEUE_ID, [MOCK_JOB_ID])
-    assert jobs == {}
-    assert errors[MOCK_JOB_ID]["code"] == "MissingFromResponse"
+    jobs = _batch_get_jobs(client, MOCK_FARM_ID, MOCK_QUEUE_ID, [MOCK_JOB_ID])
+    assert error_code(jobs[MOCK_JOB_ID].exception() or Exception()) == "MissingFromResponse"
 
 
 def test_batch_get_jobs_retries_a_transient_throttle():
@@ -5041,10 +5041,9 @@ def test_batch_get_jobs_retries_a_transient_throttle():
     )
     client = MagicMock()
     client.batch_get_job.side_effect = lambda identifiers: next(responses)
-    with patch("deadline.client.cli._groups._batch_get._backoff_seconds", return_value=0):
-        jobs, errors = _batch_get_jobs(client, MOCK_FARM_ID, MOCK_QUEUE_ID, [MOCK_JOB_ID])
-    assert jobs == {MOCK_JOB_ID: {"jobId": MOCK_JOB_ID, "attachments": None}}
-    assert errors == {}
+    with patch("deadline.client.api._batch._backoff_seconds", return_value=0):
+        jobs = _batch_get_jobs(client, MOCK_FARM_ID, MOCK_QUEUE_ID, [MOCK_JOB_ID])
+    assert jobs[MOCK_JOB_ID].result() == {"jobId": MOCK_JOB_ID, "attachments": None}
     first, second = (c.kwargs["identifiers"] for c in client.batch_get_job.call_args_list)
     assert first == second == [identifier]
 

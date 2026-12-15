@@ -1,0 +1,487 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
+"""
+Private helper that sends single-item Deadline Cloud requests through the batch APIs.
+
+::
+
+    with deadline_batch(deadline, farm_id=farm_id, queue_id=queue_id) as batch:
+        jobs = {job_id: batch.get_job(job_id) for job_id in job_ids}
+        for job_id, job in jobs.items():
+            print(job.result()["name"])
+
+Each request returns a ``BatchFuture``. Its ``result()`` matches the single-item API: the
+item in the Get* response shape, ``None`` for an update, or the same modeled ``ClientError``
+the single-item call raises.
+
+An operation takes effect at some point between when it is queued and when its ``result()``
+returns. To order two operations, resolve the first before queueing the second.
+
+Requests are sent:
+
+* when 100 are pending for one operation,
+* when ``result()`` or ``exception()`` is called on an unsent future, which sends every
+  pending request,
+* when the ``with`` block exits normally.
+
+Queueing two updates to the same item while the first is unsent raises ``ValueError``.
+Queueing a get for an item that already has an unsent get returns the same future.
+
+If the block raises, unsent requests are dropped and their futures raise
+``BatchCancelledError``. If it exits normally, failed updates whose future was never checked
+are raised together as ``BatchErrors``.
+
+Per-item throttling and internal errors are retried with backoff while sending, so resolving
+one future can wait on retries for other items. If a whole call fails, every request in that
+call gets its exception. A context is not thread-safe.
+"""
+
+from __future__ import annotations
+
+import time
+from collections import Counter
+from dataclasses import dataclass
+from typing import Any, Callable, Hashable, Iterator, Mapping, Optional, TypeVar
+
+from botocore.exceptions import BotoCoreError, ClientError
+from typing_extensions import Self
+
+_MAX_BATCH_SIZE = 100
+_TRANSIENT_CODES = frozenset({"InternalServerErrorException", "ThrottlingException"})
+_MAX_LISTED_ERRORS = 10
+
+# Error code for an item that is in neither the items nor the errors of a response.
+MISSING_FROM_RESPONSE = "MissingFromResponse"
+
+
+def _backoff_seconds(attempt: int) -> float:
+    # 0.5, 1.0, 2.0, ...
+    return 0.5 * (2**attempt)
+
+
+@dataclass(frozen=True)
+class _Operation:
+    api_name: str
+    method: str
+    request_field: str
+    id_fields: tuple[str, ...]
+    # Name of the item list in the response. Updates return only errors.
+    items_field: Optional[str] = None
+    # Identifier fields a batch item has that the single-item Get* response doesn't.
+    strip_fields: tuple[str, ...] = ()
+
+    @property
+    def is_update(self) -> bool:
+        return self.items_field is None
+
+
+_GET_JOB = _Operation(
+    "BatchGetJob",
+    "batch_get_job",
+    "identifiers",
+    ("farmId", "queueId", "jobId"),
+    items_field="jobs",
+    strip_fields=("farmId", "queueId"),
+)
+_GET_STEP = _Operation(
+    "BatchGetStep",
+    "batch_get_step",
+    "identifiers",
+    ("farmId", "queueId", "jobId", "stepId"),
+    items_field="steps",
+    strip_fields=("farmId", "queueId", "jobId"),
+)
+_GET_TASK = _Operation(
+    "BatchGetTask",
+    "batch_get_task",
+    "identifiers",
+    ("farmId", "queueId", "jobId", "stepId", "taskId"),
+    items_field="tasks",
+    strip_fields=("farmId", "queueId", "jobId", "stepId"),
+)
+_GET_SESSION = _Operation(
+    "BatchGetSession",
+    "batch_get_session",
+    "identifiers",
+    ("farmId", "queueId", "jobId", "sessionId"),
+    items_field="sessions",
+    strip_fields=("farmId", "queueId", "jobId"),
+)
+_GET_SESSION_ACTION = _Operation(
+    "BatchGetSessionAction",
+    "batch_get_session_action",
+    "identifiers",
+    ("farmId", "queueId", "jobId", "sessionActionId"),
+    items_field="sessionActions",
+    strip_fields=("farmId", "queueId", "jobId"),
+)
+_GET_WORKER = _Operation(
+    "BatchGetWorker",
+    "batch_get_worker",
+    "identifiers",
+    ("farmId", "fleetId", "workerId"),
+    items_field="workers",
+)
+_UPDATE_JOB = _Operation(
+    "BatchUpdateJob",
+    "batch_update_job",
+    "jobs",
+    ("farmId", "queueId", "jobId"),
+)
+_UPDATE_TASK = _Operation(
+    "BatchUpdateTask",
+    "batch_update_task",
+    "tasks",
+    ("farmId", "queueId", "jobId", "stepId", "taskId"),
+)
+
+
+class BatchCancelledError(Exception):
+    """The request was never sent, because its ``deadline_batch`` block raised."""
+
+
+class BatchErrors(Exception):
+    """Updates that failed and whose futures were never checked."""
+
+    def __init__(self, failures: list[tuple[BatchFuture, BaseException]]):
+        self.failures = failures
+        lines = [f"{len(failures)} batched update(s) failed:"]
+        lines.extend(f"  {future}: {error}" for future, error in failures[:_MAX_LISTED_ERRORS])
+        if len(failures) > _MAX_LISTED_ERRORS:
+            lines.append(f"  ... and {len(failures) - _MAX_LISTED_ERRORS} more.")
+        super().__init__("\n".join(lines))
+
+
+class BatchFuture:
+    """The pending result of one request queued on a ``DeadlineBatch``."""
+
+    __slots__ = (
+        "_batch",
+        "_call_failed",
+        "_checked",
+        "_done",
+        "_error",
+        "_key",
+        "_operation",
+        "_request",
+        "_value",
+    )
+
+    def __init__(self, batch: DeadlineBatch, operation: _Operation, request: dict[str, Any]):
+        self._batch = batch
+        self._operation = operation
+        self._request = request
+        self._key = tuple(request[field] for field in operation.id_fields)
+        self._done = False
+        self._value: Any = None
+        self._error: Optional[BaseException] = None
+        self._checked = False
+        self._call_failed = False
+
+    def __repr__(self) -> str:
+        ids = ", ".join(f"{field}={self._request[field]}" for field in self._operation.id_fields)
+        return f"{self._operation.api_name}({ids})"
+
+    def done(self) -> bool:
+        return self._done
+
+    @property
+    def call_failed(self) -> bool:
+        """Whether the error is from a batch call that failed as a whole, so it isn't specific
+        to this item. For example, a missing permission or a throttle that outlasted botocore's
+        retries."""
+        return self._call_failed
+
+    def result(self) -> Any:
+        """Returns the item, or raises the error for this request. Sends pending requests first."""
+        error = self.exception()
+        if error is not None:
+            raise error
+        return self._value
+
+    def exception(self) -> Optional[BaseException]:
+        """Returns the error for this request, or ``None``. Sends pending requests first."""
+        self._checked = True
+        if not self._done:
+            self._batch._send_all()
+        return self._error
+
+    def _finish(self, value: Any = None, error: Optional[BaseException] = None) -> None:
+        self._done = True
+        self._value = value
+        self._error = error
+
+
+_K = TypeVar("_K", bound=Hashable)
+
+
+def gather(futures: Mapping[_K, BatchFuture]) -> tuple[dict[_K, Any], dict[_K, BaseException]]:
+    """Resolves ``futures`` and splits them into ``(results, errors)`` with the same keys."""
+    results: dict[_K, Any] = {}
+    errors: dict[_K, BaseException] = {}
+    for key, future in futures.items():
+        error = future.exception()
+        if error is None:
+            results[key] = future._value
+        else:
+            errors[key] = error
+    return results, errors
+
+
+def error_code(error: BaseException) -> str:
+    """The error code of a ``ClientError``, or the class name of any other error."""
+    if isinstance(error, ClientError):
+        return error.response.get("Error", {}).get("Code", "")
+    return type(error).__name__
+
+
+def _chunks(items: list, size: int) -> Iterator[list]:
+    for i in range(0, len(items), size):
+        yield items[i : i + size]
+
+
+class DeadlineBatch:
+    """Queues Deadline Cloud requests and sends them through the batch APIs.
+
+    Create one with ``deadline_batch``; see the module docstring for the contract.
+    """
+
+    def __init__(
+        self,
+        deadline: Any,
+        *,
+        farm_id: str,
+        queue_id: Optional[str] = None,
+        max_attempts: int = 3,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
+        self._deadline = deadline
+        self._farm_id = farm_id
+        self._queue_id = queue_id
+        if max_attempts < 1:
+            raise ValueError("max_attempts must be at least 1.")
+        self._max_attempts = max_attempts
+        self._sleep = sleep
+        self._pending: dict[_Operation, dict[tuple, BatchFuture]] = {}
+        self._updates: list[BatchFuture] = []
+        self._calls: Counter[str] = Counter()
+        self._state = "new"
+
+    @property
+    def calls(self) -> dict[str, int]:
+        """Number of calls made to each batch API, for example ``{"BatchGetJob": 16}``."""
+        return dict(self._calls)
+
+    def __enter__(self) -> Self:
+        if self._state != "new":
+            raise RuntimeError("A deadline_batch context can only be entered once.")
+        self._state = "open"
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self._state = "closed"
+        if exc_type is not None:
+            self._cancel_pending()
+            return
+        try:
+            self._send_all()
+        except BaseException:
+            self._cancel_pending()
+            raise
+        unchecked_failures = [
+            (future, future._error)
+            for future in self._updates
+            if not future._checked and future._error is not None
+        ]
+        self._updates = []
+        if unchecked_failures:
+            raise BatchErrors(unchecked_failures)  # type: ignore[arg-type]
+
+    # Reads
+
+    def get_job(self, job_id: str) -> BatchFuture:
+        return self._queue(_GET_JOB, {**self._queue_ids(), "jobId": job_id})
+
+    def get_step(self, job_id: str, step_id: str) -> BatchFuture:
+        return self._queue(_GET_STEP, {**self._queue_ids(), "jobId": job_id, "stepId": step_id})
+
+    def get_task(self, job_id: str, step_id: str, task_id: str) -> BatchFuture:
+        return self._queue(
+            _GET_TASK,
+            {**self._queue_ids(), "jobId": job_id, "stepId": step_id, "taskId": task_id},
+        )
+
+    def get_session(self, job_id: str, session_id: str) -> BatchFuture:
+        return self._queue(
+            _GET_SESSION, {**self._queue_ids(), "jobId": job_id, "sessionId": session_id}
+        )
+
+    def get_session_action(self, job_id: str, session_action_id: str) -> BatchFuture:
+        return self._queue(
+            _GET_SESSION_ACTION,
+            {**self._queue_ids(), "jobId": job_id, "sessionActionId": session_action_id},
+        )
+
+    def get_worker(self, fleet_id: str, worker_id: str) -> BatchFuture:
+        return self._queue(
+            _GET_WORKER, {"farmId": self._farm_id, "fleetId": fleet_id, "workerId": worker_id}
+        )
+
+    # Updates. Fields use the API's names, for example ``targetRunStatus="PENDING"``.
+
+    def update_job(self, job_id: str, **fields: Any) -> BatchFuture:
+        return self._queue(_UPDATE_JOB, {**self._queue_ids(), "jobId": job_id, **fields})
+
+    def update_task(self, job_id: str, step_id: str, task_id: str, **fields: Any) -> BatchFuture:
+        return self._queue(
+            _UPDATE_TASK,
+            {
+                **self._queue_ids(),
+                "jobId": job_id,
+                "stepId": step_id,
+                "taskId": task_id,
+                **fields,
+            },
+        )
+
+    def _queue_ids(self) -> dict[str, str]:
+        if self._queue_id is None:
+            raise ValueError("This request needs a queue_id on the deadline_batch.")
+        return {"farmId": self._farm_id, "queueId": self._queue_id}
+
+    def _queue(self, operation: _Operation, request: dict[str, Any]) -> BatchFuture:
+        if self._state != "open":
+            raise RuntimeError("Requests can only be queued inside the deadline_batch block.")
+        future = BatchFuture(self, operation, request)
+        pending = self._pending.setdefault(operation, {})
+        existing = pending.get(future._key)
+        if existing is not None:
+            if operation.is_update:
+                raise ValueError(
+                    f"{future} already has an unsent update. Resolve it with result() before"
+                    " queueing another."
+                )
+            return existing
+        pending[future._key] = future
+        if operation.is_update:
+            self._updates.append(future)
+        if len(pending) >= _MAX_BATCH_SIZE:
+            self._send(operation)
+        return future
+
+    def _send_all(self) -> None:
+        for operation in list(self._pending):
+            self._send(operation)
+
+    def _send(self, operation: _Operation) -> None:
+        futures = list(self._pending.pop(operation, {}).values())
+        if not futures:
+            return
+        try:
+            self._send_with_retries(operation, futures)
+        except BaseException:
+            for future in futures:
+                if not future._done:
+                    future._finish(error=BatchCancelledError(f"{future} was interrupted."))
+            raise
+
+    def _send_with_retries(self, operation: _Operation, futures: list[BatchFuture]) -> None:
+        remaining = futures
+        for attempt in range(self._max_attempts):
+            retries: list[tuple[BatchFuture, dict]] = []
+            for chunk in _chunks(remaining, _MAX_BATCH_SIZE):
+                retries.extend(self._call(operation, chunk))
+            if not retries:
+                return
+            if attempt + 1 < self._max_attempts:
+                self._sleep(_backoff_seconds(attempt))
+                remaining = [future for future, _ in retries]
+        for future, error in retries:
+            future._finish(error=self._client_error(operation, error, future))
+
+    def _call(
+        self, operation: _Operation, chunk: list[BatchFuture]
+    ) -> list[tuple[BatchFuture, dict]]:
+        """Makes one batch call and finishes its futures. Returns the transient failures."""
+        self._calls[operation.api_name] += 1
+        by_key = {future._key: future for future in chunk}
+        try:
+            response = getattr(self._deadline, operation.method)(
+                **{operation.request_field: [future._request for future in chunk]}
+            )
+        except (ClientError, BotoCoreError) as e:
+            for future in chunk:
+                future._finish(error=e)
+                future._call_failed = True
+            return []
+
+        for item in response.get(operation.items_field, []) if operation.items_field else []:
+            item_future = by_key.pop(tuple(item.get(field) for field in operation.id_fields), None)
+            if item_future is not None:
+                value = {k: v for k, v in item.items() if k not in operation.strip_fields}
+                item_future._finish(value=value)
+
+        transient: list[tuple[BatchFuture, dict]] = []
+        for error in response.get("errors", []):
+            error_future = by_key.pop(
+                tuple(error.get(field) for field in operation.id_fields), None
+            )
+            if error_future is None:
+                continue
+            if error.get("code") in _TRANSIENT_CODES:
+                transient.append((error_future, error))
+            else:
+                error_future._finish(error=self._client_error(operation, error, error_future))
+
+        for future in by_key.values():
+            if operation.is_update:
+                future._finish(value=None)
+            else:
+                future._finish(
+                    error=self._client_error(
+                        operation,
+                        {
+                            "code": MISSING_FROM_RESPONSE,
+                            "message": f"{future} is not in the response",
+                        },
+                        future,
+                    )
+                )
+        return transient
+
+    def _client_error(self, operation: _Operation, error: dict, future: BatchFuture) -> ClientError:
+        code = error.get("code", "")
+        message = error.get("message") or str(future)
+        error_class = self._deadline.exceptions.from_code(code)
+        if not (isinstance(error_class, type) and issubclass(error_class, ClientError)):
+            error_class = ClientError
+        return error_class({"Error": {"Code": code, "Message": message}}, operation.api_name)
+
+    def _cancel_pending(self) -> None:
+        for futures in self._pending.values():
+            for future in futures.values():
+                future._finish(error=BatchCancelledError(f"{future} was not sent."))
+        self._pending = {}
+        self._updates = []
+
+
+def deadline_batch(
+    deadline: Any,
+    *,
+    farm_id: str,
+    queue_id: Optional[str] = None,
+    max_attempts: int = 3,
+    sleep: Callable[[float], None] = time.sleep,
+) -> DeadlineBatch:
+    """Returns a context that sends Deadline Cloud requests through the batch APIs.
+
+    Args:
+        deadline: boto3 deadline client.
+        farm_id: Farm for every request.
+        queue_id: Queue for job, step, task, session and session action requests.
+        max_attempts: Attempts per item for throttling and internal errors, including the first.
+        sleep: Sleep function, overridable for tests.
+    """
+    return DeadlineBatch(
+        deadline, farm_id=farm_id, queue_id=queue_id, max_attempts=max_attempts, sleep=sleep
+    )
