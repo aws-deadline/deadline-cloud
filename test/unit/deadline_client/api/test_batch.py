@@ -16,7 +16,7 @@ from deadline.client.api._batch import (
     BatchErrors,
     deadline_batch,
     error_code,
-    gather,
+    gather_batch_results,
 )
 
 from ..shared_constants import MOCK_FARM_ID, MOCK_FLEET_ID, MOCK_QUEUE_ID, MOCK_WORKER_ID
@@ -42,10 +42,15 @@ def _client() -> MagicMock:
     return client
 
 
+@pytest.fixture(autouse=True)
+def sleeps(monkeypatch) -> list[float]:
+    recorded: list[float] = []
+    monkeypatch.setattr("deadline.client.api._batch._sleep", recorded.append)
+    return recorded
+
+
 def _batch(client, **kwargs):
-    return deadline_batch(
-        client, farm_id=MOCK_FARM_ID, queue_id=MOCK_QUEUE_ID, sleep=lambda _: None, **kwargs
-    )
+    return deadline_batch(client, farm_id=MOCK_FARM_ID, queue_id=MOCK_QUEUE_ID, **kwargs)
 
 
 def _batch_sizes(method) -> list[int]:
@@ -180,7 +185,7 @@ def test_item_missing_from_the_response_raises():
         job.result()
 
 
-def test_transient_item_errors_are_retried():
+def test_transient_item_errors_are_retried(sleeps):
     client = _client()
     responses = iter(
         [
@@ -203,10 +208,7 @@ def test_transient_item_errors_are_retried():
         return next(responses) or _echo_jobs(identifiers)
 
     client.batch_get_job.side_effect = batch_get_job
-    sleeps: list[float] = []
-    with deadline_batch(
-        client, farm_id=MOCK_FARM_ID, queue_id=MOCK_QUEUE_ID, sleep=sleeps.append
-    ) as batch:
+    with _batch(client) as batch:
         job = batch.get_job(JOB_IDS[0])
     assert job.result()["jobId"] == JOB_IDS[0]
     assert sleeps == [0.5]
@@ -338,7 +340,7 @@ def test_gather_splits_results_and_errors():
     }
     with _batch(client) as batch:
         futures = {job_id: batch.get_job(job_id) for job_id in JOB_IDS[:2]}
-        results, errors = gather(futures)
+        results, errors = gather_batch_results(futures)
     assert list(results) == [JOB_IDS[0]]
     assert error_code(errors[JOB_IDS[1]]) == "ResourceNotFoundException"
 
@@ -357,3 +359,12 @@ def test_item_error_without_a_message_names_the_item():
 def test_max_attempts_must_be_positive():
     with pytest.raises(ValueError):
         _batch(_client(), max_attempts=0)
+
+
+def test_public_names_are_exported_from_api():
+    from deadline.client import api
+
+    assert api.deadline_batch is deadline_batch
+    assert api.gather_batch_results is gather_batch_results
+    for name in ("DeadlineBatch", "BatchFuture", "BatchErrors", "BatchCancelledError"):
+        assert name in api.__all__

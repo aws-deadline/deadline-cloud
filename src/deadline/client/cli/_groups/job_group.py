@@ -20,7 +20,7 @@ import textwrap
 import click
 from botocore.exceptions import ClientError
 
-from ...api._batch import BatchFuture, deadline_batch, gather
+from ...api._batch import BatchFuture, deadline_batch, gather_batch_results
 from ...api._session import _modified_logging_level, _resolve_region
 from ....job_attachments.models import (
     FileConflictResolution,
@@ -523,7 +523,7 @@ def job_requeue_tasks(run_status: Optional[list[str]], **args):
                             job_id, step["stepId"], task["taskId"], targetRunStatus="PENDING"
                         )
 
-        _, failures = gather(requeues)
+        _, failures = gather_batch_results(requeues)
 
     click.echo(f"\nRequeued a total of {len(requeues) - len(failures)} tasks.")
     if failures:

@@ -20,7 +20,7 @@ from ...config import config_file
 from ...exceptions import DeadlineOperationError
 from .._common import _apply_cli_options_to_config, _cli_object_repr, _handle_error
 from .._main import ContextTrackingCommand
-from ...api._batch import deadline_batch, error_code, gather
+from ...api._batch import deadline_batch, error_code, gather_batch_results
 
 
 @click.command(name="trace-schedule", cls=ContextTrackingCommand)
@@ -166,7 +166,7 @@ def _fetch_steps_and_tasks(deadline, farm_id, queue_id, job_id, sessions):
 def _results_or_warn(resource_type: str, futures: dict) -> dict:
     """Returns the fetched items. Warns about items that failed, and raises if a whole call
     failed."""
-    results, errors = gather(futures)
+    results, errors = gather_batch_results(futures)
     for key, error in errors.items():
         if futures[key].call_failed:
             raise error

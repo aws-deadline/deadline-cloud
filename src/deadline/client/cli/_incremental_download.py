@@ -68,7 +68,7 @@ from ...job_attachments.progress_tracker import (
     ProgressReportMetadata,
 )
 from ._common import _cli_object_repr, sigint_handler
-from ..api._batch import BatchFuture, deadline_batch, gather
+from ..api._batch import BatchFuture, deadline_batch, gather_batch_results
 from ..api._batch import error_code as _batch_error_code
 from ._sync_output_format import (
     _ENTRY_DETAIL_INDENT,
@@ -894,7 +894,7 @@ def _hold_sessions_with_unfinished_tasks(
             for job_id, step_id, task_id in sorted(task_refs)
         }
         # Tasks that come back with an error are absent here, so they hold their session.
-        tasks, task_errors = gather(task_futures)
+        tasks, task_errors = gather_batch_results(task_futures)
 
     for key, error in task_errors.items():
         # Retrying wouldn't help without the permission, and every job would hit the retry cap.
