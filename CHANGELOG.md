@@ -1,7 +1,7 @@
 ## 0.61.2 (2026-12-17)
 
 ### Bug Fixes
-* Fixed SSL errors in the Linux installer on some distributions, such as Fedora 42.
+* Fixed SSL errors in the Linux installer's bundled `deadline` CLI on Fedora 42.
 
 ## 0.61.1 (2026-12-15)
 
