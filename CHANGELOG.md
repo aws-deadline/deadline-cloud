@@ -2,6 +2,7 @@
 
 ### Bug Fixes
 * Fixed SSL errors in the Linux installer's bundled `deadline` CLI on Fedora 42.
+* Updated the bundled Deadline Cloud service model to botocore 1.45.3. On Python 3.9, you can now use the `COMPUTE_IDLE` usage type. (#1480)
 
 ## 0.61.1 (2026-12-15)
 
