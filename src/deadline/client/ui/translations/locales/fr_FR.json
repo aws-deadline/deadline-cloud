@@ -6,6 +6,8 @@
   "AWS Deadline Cloud workstation configuration": "Configuration de poste de travail AWS Deadline Cloud",
   "AWS profile": "Profil AWS",
   "About": "À propos",
+  "Add directory...": "Ajouter un répertoire...",
+  "Add files...": "Ajouter des fichiers...",
   "Application Restart Required": "Redémarrage de l'application requis",
   "Add": "Ajouter",
   "Add amount": "Ajouter une quantité",
@@ -18,7 +20,6 @@
   "Any": "Quelconque",
   "Apply": "Appliquer",
   "Array parameter values": "Valeurs de paramètres de tableau",
-  "Attach input directories": "Joindre des répertoires d'entrée",
   "Attach input files": "Joindre des fichiers d'entrée",
   "Attribute name": "Nom d'attribut",
   "Auto accept prompt defaults": "Accepter automatiquement les valeurs par défaut",
@@ -149,6 +150,9 @@
   "Use array parameter": "Utiliser un paramètre de tableau",
   "Value(s)": "Valeur(s)",
   "You are authenticated with the profile '{profile}', but this profile is unable to call AWS Deadline Cloud ListFarms and unable to submit jobs to AWS Deadline Cloud.\n\nTo resolve this issue:\n• Check that there aren't any environment variables pointing to the wrong AWS region (e.g., AWS_DEFAULT_REGION)\n• If you are not using a Deadline Cloud Monitor profile, check that the profile has permissions for these AWS Deadline Cloud APIs needed for submitting:\n  • deadline:AssumeQueueRoleForUser\n  • deadline:CreateJob\n  • deadline:GetJob\n  • deadline:GetQueue\n  • deadline:GetQueueEnvironment\n  • deadline:GetStorageProfileForQueue\n  • deadline:GetStorageProfile\n  • deadline:ListFarms\n  • deadline:ListQueues\n  • deadline:ListQueueEnvironments\n  • deadline:ListStorageProfilesForQueue": "Vous êtes authentifié avec le profil '{profile}', mais ce profil ne peut pas appeler AWS Deadline Cloud ListFarms et ne peut pas soumettre de tâches à AWS Deadline Cloud.\n\nPour résoudre ce problème :\n• Vérifiez qu'aucune variable d'environnement ne pointe vers la mauvaise région AWS (par exemple, AWS_DEFAULT_REGION)\n• Si vous n'utilisez pas un profil Deadline Cloud Monitor, vérifiez que le profil dispose des autorisations pour ces API AWS Deadline Cloud nécessaires à la soumission :\n  • deadline:AssumeQueueRoleForUser\n  • deadline:CreateJob\n  • deadline:GetJob\n  • deadline:GetQueue\n  • deadline:GetQueueEnvironment\n  • deadline:GetStorageProfileForQueue\n  • deadline:GetStorageProfile\n  • deadline:ListFarms\n  • deadline:ListQueues\n  • deadline:ListQueueEnvironments\n  • deadline:ListStorageProfilesForQueue",
+  "{count} added": "{count} ajoutés",
+  "{count} auto": "{count} automatiques",
+  "{count} selected": "{count} sélectionnés",
   "{profile}  -  You are logged out.": "{profile}  -  Vous êtes déconnecté.",
   "{profile} doesn't have access permissions to submit a job.": "{profile} n'a pas les autorisations d'accès pour soumettre une tâche.",
   "{submitter} job submission": "Soumission de tâche {submitter}",
@@ -182,5 +186,6 @@
   "Select directory": "Sélectionner le répertoire",
   "A required dependency is missing for the profile '{profile}'.": "A required dependency is missing for the profile '{profile}'.",
   "Missing Dependency": "Missing Dependency",
-  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}"
+  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}",
+  "{title} ({counts})": "{title} ({counts})"
 }

@@ -6,6 +6,8 @@
   "AWS Deadline Cloud workstation configuration": "AWS Deadline Cloud iş istasyonu yapılandırması",
   "AWS profile": "AWS profili",
   "About": "Hakkında",
+  "Add directory...": "Dizin ekle...",
+  "Add files...": "Dosya ekle...",
   "Application Restart Required": "Uygulama yeniden başlatma gerekli",
   "Add": "Ekle",
   "Add amount": "Miktar ekle",
@@ -18,7 +20,6 @@
   "Any": "Herhangi",
   "Apply": "Uygula",
   "Array parameter values": "Dizi parametre değerleri",
-  "Attach input directories": "Giriş dizinlerini ekle",
   "Attach input files": "Giriş dosyalarını ekle",
   "Attribute name": "Öznitelik adı",
   "Auto accept prompt defaults": "Varsayılanları otomatik olarak kabul et",
@@ -149,6 +150,9 @@
   "Use array parameter": "Dizi parametresi kullan",
   "Value(s)": "Değer(ler)",
   "You are authenticated with the profile '{profile}', but this profile is unable to call AWS Deadline Cloud ListFarms and unable to submit jobs to AWS Deadline Cloud.\n\nTo resolve this issue:\n• Check that there aren't any environment variables pointing to the wrong AWS region (e.g., AWS_DEFAULT_REGION)\n• If you are not using a Deadline Cloud Monitor profile, check that the profile has permissions for these AWS Deadline Cloud APIs needed for submitting:\n  • deadline:AssumeQueueRoleForUser\n  • deadline:CreateJob\n  • deadline:GetJob\n  • deadline:GetQueue\n  • deadline:GetQueueEnvironment\n  • deadline:GetStorageProfileForQueue\n  • deadline:GetStorageProfile\n  • deadline:ListFarms\n  • deadline:ListQueues\n  • deadline:ListQueueEnvironments\n  • deadline:ListStorageProfilesForQueue": "'{profile}' profiliyle kimlik doğrulandınız, ancak bu profil AWS Deadline Cloud ListFarms'ı çağıramıyor ve AWS Deadline Cloud'a iş gönderemiyor.\n\nBu sorunu çözmek için:\n• Yanlış AWS bölgesine işaret eden ortam değişkenleri olmadığını kontrol edin (örn. AWS_DEFAULT_REGION)\n• Deadline Cloud Monitor profili kullanmıyorsanız, profilin gönderim için gereken şu AWS Deadline Cloud API'leri için izinlere sahip olduğunu kontrol edin:\n  • deadline:AssumeQueueRoleForUser\n  • deadline:CreateJob\n  • deadline:GetJob\n  • deadline:GetQueue\n  • deadline:GetQueueEnvironment\n  • deadline:GetStorageProfileForQueue\n  • deadline:GetStorageProfile\n  • deadline:ListFarms\n  • deadline:ListQueues\n  • deadline:ListQueueEnvironments\n  • deadline:ListStorageProfilesForQueue",
+  "{count} added": "{count} eklendi",
+  "{count} auto": "{count} otomatik",
+  "{count} selected": "{count} seçili",
   "{profile}  -  You are logged out.": "{profile}  -  Oturumunuz kapatıldı.",
   "{profile} doesn't have access permissions to submit a job.": "{profile} bir iş göndermek için erişim izinlerine sahip değil.",
   "{submitter} job submission": "{submitter} iş gönderimi",
@@ -182,5 +186,6 @@
   "Select directory": "Dizin seçin",
   "A required dependency is missing for the profile '{profile}'.": "A required dependency is missing for the profile '{profile}'.",
   "Missing Dependency": "Missing Dependency",
-  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}"
+  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}",
+  "{title} ({counts})": "{title} ({counts})"
 }

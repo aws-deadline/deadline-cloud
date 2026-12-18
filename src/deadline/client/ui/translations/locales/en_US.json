@@ -6,6 +6,8 @@
   "AWS Deadline Cloud workstation configuration": "AWS Deadline Cloud workstation configuration",
   "AWS profile": "AWS profile",
   "About": "About",
+  "Add directory...": "Add directory...",
+  "Add files...": "Add files...",
   "Application Restart Required": "Application Restart Required",
   "Add": "Add",
   "Add amount": "Add amount",
@@ -18,7 +20,6 @@
   "Any": "Any",
   "Apply": "Apply",
   "Array parameter values": "Array parameter values",
-  "Attach input directories": "Attach input directories",
   "Attach input files": "Attach input files",
   "Attribute name": "Attribute name",
   "Auto accept prompt defaults": "Auto accept prompt defaults",
@@ -147,6 +148,9 @@
   "Use array parameter": "Use array parameter",
   "Value(s)": "Value(s)",
   "You are authenticated with the profile '{profile}', but this profile is unable to call AWS Deadline Cloud ListFarms and unable to submit jobs to AWS Deadline Cloud.\n\nTo resolve this issue:\n• Check that there aren't any environment variables pointing to the wrong AWS region (e.g., AWS_DEFAULT_REGION)\n• If you are not using a Deadline Cloud Monitor profile, check that the profile has permissions for these AWS Deadline Cloud APIs needed for submitting:\n  • deadline:AssumeQueueRoleForUser\n  • deadline:CreateJob\n  • deadline:GetJob\n  • deadline:GetQueue\n  • deadline:GetQueueEnvironment\n  • deadline:GetStorageProfileForQueue\n  • deadline:GetStorageProfile\n  • deadline:ListFarms\n  • deadline:ListQueues\n  • deadline:ListQueueEnvironments\n  • deadline:ListStorageProfilesForQueue": "You are authenticated with the profile '{profile}', but this profile is unable to call AWS Deadline Cloud ListFarms and unable to submit jobs to AWS Deadline Cloud.\n\nTo resolve this issue:\n• Check that there aren't any environment variables pointing to the wrong AWS region (e.g., AWS_DEFAULT_REGION)\n• If you are not using a Deadline Cloud Monitor profile, check that the profile has permissions for these AWS Deadline Cloud APIs needed for submitting:\n  • deadline:AssumeQueueRoleForUser\n  • deadline:CreateJob\n  • deadline:GetJob\n  • deadline:GetQueue\n  • deadline:GetQueueEnvironment\n  • deadline:GetStorageProfileForQueue\n  • deadline:GetStorageProfile\n  • deadline:ListFarms\n  • deadline:ListQueues\n  • deadline:ListQueueEnvironments\n  • deadline:ListStorageProfilesForQueue",
+  "{count} added": "{count} added",
+  "{count} auto": "{count} auto",
+  "{count} selected": "{count} selected",
   "{profile}  -  You are logged out.": "{profile}  -  You are logged out.",
   "{profile} doesn't have access permissions to submit a job.": "{profile} doesn't have access permissions to submit a job.",
   "{submitter} job submission": "{submitter} job submission",
@@ -182,5 +186,6 @@
   "Select directory": "Select directory",
   "A required dependency is missing for the profile '{profile}'.": "A required dependency is missing for the profile '{profile}'.",
   "Missing Dependency": "Missing Dependency",
-  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}"
+  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}",
+  "{title} ({counts})": "{title} ({counts})"
 }

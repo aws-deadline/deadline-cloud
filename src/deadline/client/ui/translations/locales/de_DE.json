@@ -6,6 +6,8 @@
   "AWS Deadline Cloud workstation configuration": "AWS Deadline Cloud-Workstation-Konfiguration",
   "AWS profile": "AWS-Profil",
   "About": "Über",
+  "Add directory...": "Verzeichnis hinzufügen...",
+  "Add files...": "Dateien hinzufügen...",
   "Application Restart Required": "Neustart der Anwendung erforderlich",
   "Add": "Hinzufügen",
   "Add amount": "Menge hinzufügen",
@@ -18,7 +20,6 @@
   "Any": "Beliebig",
   "Apply": "Anwenden",
   "Array parameter values": "Array-Parameterwerte",
-  "Attach input directories": "Eingabeverzeichnisse anhängen",
   "Attach input files": "Eingabedateien anhängen",
   "Attribute name": "Attributname",
   "Auto accept prompt defaults": "Standardwerte automatisch akzeptieren",
@@ -149,6 +150,9 @@
   "Use array parameter": "Array-Parameter verwenden",
   "Value(s)": "Wert(e)",
   "You are authenticated with the profile '{profile}', but this profile is unable to call AWS Deadline Cloud ListFarms and unable to submit jobs to AWS Deadline Cloud.\n\nTo resolve this issue:\n• Check that there aren't any environment variables pointing to the wrong AWS region (e.g., AWS_DEFAULT_REGION)\n• If you are not using a Deadline Cloud Monitor profile, check that the profile has permissions for these AWS Deadline Cloud APIs needed for submitting:\n  • deadline:AssumeQueueRoleForUser\n  • deadline:CreateJob\n  • deadline:GetJob\n  • deadline:GetQueue\n  • deadline:GetQueueEnvironment\n  • deadline:GetStorageProfileForQueue\n  • deadline:GetStorageProfile\n  • deadline:ListFarms\n  • deadline:ListQueues\n  • deadline:ListQueueEnvironments\n  • deadline:ListStorageProfilesForQueue": "Sie sind mit dem Profil '{profile}' authentifiziert, aber dieses Profil kann AWS Deadline Cloud ListFarms nicht aufrufen und keine Jobs an AWS Deadline Cloud übermitteln.\n\nSo beheben Sie dieses Problem:\n• Überprüfen Sie, dass keine Umgebungsvariablen auf die falsche AWS-Region verweisen (z. B. AWS_DEFAULT_REGION)\n• Wenn Sie kein Deadline Cloud Monitor-Profil verwenden, überprüfen Sie, ob das Profil Berechtigungen für diese AWS Deadline Cloud-APIs hat, die für die Übermittlung erforderlich sind:\n  • deadline:AssumeQueueRoleForUser\n  • deadline:CreateJob\n  • deadline:GetJob\n  • deadline:GetQueue\n  • deadline:GetQueueEnvironment\n  • deadline:GetStorageProfileForQueue\n  • deadline:GetStorageProfile\n  • deadline:ListFarms\n  • deadline:ListQueues\n  • deadline:ListQueueEnvironments\n  • deadline:ListStorageProfilesForQueue",
+  "{count} added": "{count} hinzugefügt",
+  "{count} auto": "{count} automatisch",
+  "{count} selected": "{count} ausgewählt",
   "{profile}  -  You are logged out.": "{profile}  -  Sie sind abgemeldet.",
   "{profile} doesn't have access permissions to submit a job.": "{profile} hat keine Zugriffsberechtigungen zum Übermitteln eines Jobs.",
   "{submitter} job submission": "{submitter}-Jobübermittlung",
@@ -182,5 +186,6 @@
   "Select directory": "Verzeichnis auswählen",
   "A required dependency is missing for the profile '{profile}'.": "A required dependency is missing for the profile '{profile}'.",
   "Missing Dependency": "Missing Dependency",
-  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}"
+  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}",
+  "{title} ({counts})": "{title} ({counts})"
 }

@@ -6,6 +6,8 @@
   "AWS Deadline Cloud workstation configuration": "Konfigurasi workstation AWS Deadline Cloud",
   "AWS profile": "Profil AWS",
   "About": "Tentang",
+  "Add directory...": "Tambah direktori...",
+  "Add files...": "Tambah file...",
   "Application Restart Required": "Diperlukan restart aplikasi",
   "Add": "Tambah",
   "Add amount": "Tambah jumlah",
@@ -18,7 +20,6 @@
   "Any": "Apa saja",
   "Apply": "Terapkan",
   "Array parameter values": "Nilai parameter array",
-  "Attach input directories": "Lampirkan direktori input",
   "Attach input files": "Lampirkan file input",
   "Attribute name": "Nama atribut",
   "Auto accept prompt defaults": "Terima default secara otomatis",
@@ -149,6 +150,9 @@
   "Use array parameter": "Gunakan parameter array",
   "Value(s)": "Nilai",
   "You are authenticated with the profile '{profile}', but this profile is unable to call AWS Deadline Cloud ListFarms and unable to submit jobs to AWS Deadline Cloud.\n\nTo resolve this issue:\n• Check that there aren't any environment variables pointing to the wrong AWS region (e.g., AWS_DEFAULT_REGION)\n• If you are not using a Deadline Cloud Monitor profile, check that the profile has permissions for these AWS Deadline Cloud APIs needed for submitting:\n  • deadline:AssumeQueueRoleForUser\n  • deadline:CreateJob\n  • deadline:GetJob\n  • deadline:GetQueue\n  • deadline:GetQueueEnvironment\n  • deadline:GetStorageProfileForQueue\n  • deadline:GetStorageProfile\n  • deadline:ListFarms\n  • deadline:ListQueues\n  • deadline:ListQueueEnvironments\n  • deadline:ListStorageProfilesForQueue": "Anda diautentikasi dengan profil '{profile}', tetapi profil ini tidak dapat memanggil AWS Deadline Cloud ListFarms dan tidak dapat mengirim pekerjaan ke AWS Deadline Cloud.\n\nUntuk mengatasi masalah ini:\n• Periksa bahwa tidak ada variabel lingkungan yang menunjuk ke wilayah AWS yang salah (misalnya, AWS_DEFAULT_REGION)\n• Jika Anda tidak menggunakan profil Deadline Cloud Monitor, periksa bahwa profil memiliki izin untuk API AWS Deadline Cloud ini yang diperlukan untuk pengiriman:\n  • deadline:AssumeQueueRoleForUser\n  • deadline:CreateJob\n  • deadline:GetJob\n  • deadline:GetQueue\n  • deadline:GetQueueEnvironment\n  • deadline:GetStorageProfileForQueue\n  • deadline:GetStorageProfile\n  • deadline:ListFarms\n  • deadline:ListQueues\n  • deadline:ListQueueEnvironments\n  • deadline:ListStorageProfilesForQueue",
+  "{count} added": "{count} ditambahkan",
+  "{count} auto": "{count} otomatis",
+  "{count} selected": "{count} dipilih",
   "{profile}  -  You are logged out.": "{profile}  -  Anda telah keluar.",
   "{profile} doesn't have access permissions to submit a job.": "{profile} tidak memiliki izin akses untuk mengirim pekerjaan.",
   "{submitter} job submission": "Pengiriman pekerjaan {submitter}",
@@ -182,5 +186,6 @@
   "Select directory": "Pilih direktori",
   "A required dependency is missing for the profile '{profile}'.": "A required dependency is missing for the profile '{profile}'.",
   "Missing Dependency": "Missing Dependency",
-  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}"
+  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}",
+  "{title} ({counts})": "{title} ({counts})"
 }

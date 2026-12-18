@@ -6,6 +6,8 @@
   "AWS Deadline Cloud workstation configuration": "Configurazione workstation AWS Deadline Cloud",
   "AWS profile": "Profilo AWS",
   "About": "Informazioni",
+  "Add directory...": "Aggiungi directory...",
+  "Add files...": "Aggiungi file...",
   "Application Restart Required": "Riavvio dell'applicazione richiesto",
   "Add": "Aggiungi",
   "Add amount": "Aggiungi quantità",
@@ -18,7 +20,6 @@
   "Any": "Qualsiasi",
   "Apply": "Applica",
   "Array parameter values": "Valori parametri array",
-  "Attach input directories": "Allega directory di input",
   "Attach input files": "Allega file di input",
   "Attribute name": "Nome attributo",
   "Auto accept prompt defaults": "Accetta automaticamente i valori predefiniti",
@@ -149,6 +150,9 @@
   "Use array parameter": "Usa parametro array",
   "Value(s)": "Valore/i",
   "You are authenticated with the profile '{profile}', but this profile is unable to call AWS Deadline Cloud ListFarms and unable to submit jobs to AWS Deadline Cloud.\n\nTo resolve this issue:\n• Check that there aren't any environment variables pointing to the wrong AWS region (e.g., AWS_DEFAULT_REGION)\n• If you are not using a Deadline Cloud Monitor profile, check that the profile has permissions for these AWS Deadline Cloud APIs needed for submitting:\n  • deadline:AssumeQueueRoleForUser\n  • deadline:CreateJob\n  • deadline:GetJob\n  • deadline:GetQueue\n  • deadline:GetQueueEnvironment\n  • deadline:GetStorageProfileForQueue\n  • deadline:GetStorageProfile\n  • deadline:ListFarms\n  • deadline:ListQueues\n  • deadline:ListQueueEnvironments\n  • deadline:ListStorageProfilesForQueue": "Sei autenticato con il profilo '{profile}', ma questo profilo non è in grado di chiamare AWS Deadline Cloud ListFarms e non può inviare lavori ad AWS Deadline Cloud.\n\nPer risolvere questo problema:\n• Verifica che non ci siano variabili d'ambiente che puntano alla regione AWS errata (ad es. AWS_DEFAULT_REGION)\n• Se non stai utilizzando un profilo Deadline Cloud Monitor, verifica che il profilo disponga delle autorizzazioni per queste API AWS Deadline Cloud necessarie per l'invio:\n  • deadline:AssumeQueueRoleForUser\n  • deadline:CreateJob\n  • deadline:GetJob\n  • deadline:GetQueue\n  • deadline:GetQueueEnvironment\n  • deadline:GetStorageProfileForQueue\n  • deadline:GetStorageProfile\n  • deadline:ListFarms\n  • deadline:ListQueues\n  • deadline:ListQueueEnvironments\n  • deadline:ListStorageProfilesForQueue",
+  "{count} added": "{count} aggiunti",
+  "{count} auto": "{count} automatici",
+  "{count} selected": "{count} selezionati",
   "{profile}  -  You are logged out.": "{profile}  -  Hai effettuato il logout.",
   "{profile} doesn't have access permissions to submit a job.": "{profile} non dispone delle autorizzazioni di accesso per inviare un lavoro.",
   "{submitter} job submission": "Invio lavoro {submitter}",
@@ -182,5 +186,6 @@
   "Select directory": "Seleziona directory",
   "A required dependency is missing for the profile '{profile}'.": "A required dependency is missing for the profile '{profile}'.",
   "Missing Dependency": "Missing Dependency",
-  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}"
+  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}",
+  "{title} ({counts})": "{title} ({counts})"
 }

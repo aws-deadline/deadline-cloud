@@ -6,6 +6,8 @@
   "AWS Deadline Cloud workstation configuration": "AWS Deadline Cloud 工作站組態",
   "AWS profile": "AWS 設定檔",
   "About": "關於",
+  "Add directory...": "新增目錄...",
+  "Add files...": "新增檔案...",
   "Application Restart Required": "需要重新啟動應用程式",
   "Add": "新增",
   "Add amount": "新增數量",
@@ -18,7 +20,6 @@
   "Any": "任何",
   "Apply": "套用",
   "Array parameter values": "陣列參數值",
-  "Attach input directories": "附加輸入目錄",
   "Attach input files": "附加輸入檔案",
   "Attribute name": "屬性名稱",
   "Auto accept prompt defaults": "自動接受預設值",
@@ -149,6 +150,9 @@
   "Use array parameter": "使用陣列參數",
   "Value(s)": "值",
   "You are authenticated with the profile '{profile}', but this profile is unable to call AWS Deadline Cloud ListFarms and unable to submit jobs to AWS Deadline Cloud.\n\nTo resolve this issue:\n• Check that there aren't any environment variables pointing to the wrong AWS region (e.g., AWS_DEFAULT_REGION)\n• If you are not using a Deadline Cloud Monitor profile, check that the profile has permissions for these AWS Deadline Cloud APIs needed for submitting:\n  • deadline:AssumeQueueRoleForUser\n  • deadline:CreateJob\n  • deadline:GetJob\n  • deadline:GetQueue\n  • deadline:GetQueueEnvironment\n  • deadline:GetStorageProfileForQueue\n  • deadline:GetStorageProfile\n  • deadline:ListFarms\n  • deadline:ListQueues\n  • deadline:ListQueueEnvironments\n  • deadline:ListStorageProfilesForQueue": "您已使用設定檔 '{profile}' 進行身分驗證，但此設定檔無法呼叫 AWS Deadline Cloud ListFarms 並且無法向 AWS Deadline Cloud 提交任務。\n\n若要解決此問題:\n• 檢查是否沒有指向錯誤 AWS 區域的環境變數 (例如 AWS_DEFAULT_REGION)\n• 如果您未使用 Deadline Cloud Monitor 設定檔，請檢查設定檔是否具有提交所需的這些 AWS Deadline Cloud API 的許可:\n  • deadline:AssumeQueueRoleForUser\n  • deadline:CreateJob\n  • deadline:GetJob\n  • deadline:GetQueue\n  • deadline:GetQueueEnvironment\n  • deadline:GetStorageProfileForQueue\n  • deadline:GetStorageProfile\n  • deadline:ListFarms\n  • deadline:ListQueues\n  • deadline:ListQueueEnvironments\n  • deadline:ListStorageProfilesForQueue",
+  "{count} added": "已新增 {count} 個",
+  "{count} auto": "自動 {count} 個",
+  "{count} selected": "已選取 {count} 個",
   "{profile}  -  You are logged out.": "{profile}  -  您已登出。",
   "{profile} doesn't have access permissions to submit a job.": "{profile} 沒有提交任務的存取許可。",
   "{submitter} job submission": "{submitter} 任務提交",
@@ -182,5 +186,6 @@
   "Select directory": "選擇目錄",
   "A required dependency is missing for the profile '{profile}'.": "A required dependency is missing for the profile '{profile}'.",
   "Missing Dependency": "Missing Dependency",
-  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}"
+  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}",
+  "{title} ({counts})": "{title} ({counts})"
 }

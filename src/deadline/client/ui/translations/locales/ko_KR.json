@@ -6,6 +6,8 @@
   "AWS Deadline Cloud workstation configuration": "AWS Deadline Cloud 워크스테이션 구성",
   "AWS profile": "AWS 프로필",
   "About": "정보",
+  "Add directory...": "디렉터리 추가...",
+  "Add files...": "파일 추가...",
   "Application Restart Required": "애플리케이션 재시작 필요",
   "Add": "추가",
   "Add amount": "수량 추가",
@@ -18,7 +20,6 @@
   "Any": "모두",
   "Apply": "적용",
   "Array parameter values": "배열 파라미터 값",
-  "Attach input directories": "입력 디렉터리 연결",
   "Attach input files": "입력 파일 연결",
   "Attribute name": "속성 이름",
   "Auto accept prompt defaults": "기본값 자동 수락",
@@ -149,6 +150,9 @@
   "Use array parameter": "배열 파라미터 사용",
   "Value(s)": "값",
   "You are authenticated with the profile '{profile}', but this profile is unable to call AWS Deadline Cloud ListFarms and unable to submit jobs to AWS Deadline Cloud.\n\nTo resolve this issue:\n• Check that there aren't any environment variables pointing to the wrong AWS region (e.g., AWS_DEFAULT_REGION)\n• If you are not using a Deadline Cloud Monitor profile, check that the profile has permissions for these AWS Deadline Cloud APIs needed for submitting:\n  • deadline:AssumeQueueRoleForUser\n  • deadline:CreateJob\n  • deadline:GetJob\n  • deadline:GetQueue\n  • deadline:GetQueueEnvironment\n  • deadline:GetStorageProfileForQueue\n  • deadline:GetStorageProfile\n  • deadline:ListFarms\n  • deadline:ListQueues\n  • deadline:ListQueueEnvironments\n  • deadline:ListStorageProfilesForQueue": "프로필 '{profile}'로 인증되었지만 이 프로필은 AWS Deadline Cloud ListFarms를 호출할 수 없으며 AWS Deadline Cloud에 작업을 제출할 수 없습니다.\n\n이 문제를 해결하려면:\n• 잘못된 AWS 리전을 가리키는 환경 변수(예: AWS_DEFAULT_REGION)가 없는지 확인하세요\n• Deadline Cloud Monitor 프로필을 사용하지 않는 경우 프로필에 제출에 필요한 다음 AWS Deadline Cloud API에 대한 권한이 있는지 확인하세요:\n  • deadline:AssumeQueueRoleForUser\n  • deadline:CreateJob\n  • deadline:GetJob\n  • deadline:GetQueue\n  • deadline:GetQueueEnvironment\n  • deadline:GetStorageProfileForQueue\n  • deadline:GetStorageProfile\n  • deadline:ListFarms\n  • deadline:ListQueues\n  • deadline:ListQueueEnvironments\n  • deadline:ListStorageProfilesForQueue",
+  "{count} added": "추가 {count}개",
+  "{count} auto": "자동 {count}개",
+  "{count} selected": "선택 {count}개",
   "{profile}  -  You are logged out.": "{profile}  -  로그아웃되었습니다.",
   "{profile} doesn't have access permissions to submit a job.": "{profile}에 작업을 제출할 액세스 권한이 없습니다.",
   "{submitter} job submission": "{submitter} 작업 제출",
@@ -182,5 +186,6 @@
   "Select directory": "디렉터리 선택",
   "A required dependency is missing for the profile '{profile}'.": "A required dependency is missing for the profile '{profile}'.",
   "Missing Dependency": "Missing Dependency",
-  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}"
+  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}",
+  "{title} ({counts})": "{title} ({counts})"
 }

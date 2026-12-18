@@ -6,9 +6,11 @@ UI widgets for the job attachments tab.
 
 from __future__ import annotations
 import os
+from dataclasses import dataclass
 from logging import getLogger
 from typing import Optional
 
+from qtpy.QtCore import Qt  # type: ignore
 from qtpy.QtWidgets import (  # type: ignore
     QAbstractItemView,
     QFileDialog,
@@ -17,8 +19,6 @@ from qtpy.QtWidgets import (  # type: ignore
     QListWidget,
     QListWidgetItem,
     QPushButton,
-    QSizePolicy,
-    QLabel,
     QVBoxLayout,
     QWidget,
     QGroupBox,
@@ -30,12 +30,71 @@ from .._utils import block_signals, tr
 
 logger = getLogger(__name__)
 
+_FILE = "file"
+_DIRECTORY = "directory"
+_PATH_ROLE = Qt.UserRole
+_KIND_ROLE = Qt.UserRole + 1
+
+# The lists keep a fixed height so the space other parts of the submitter take up
+# (for example an expanded host requirements section) can't grow or shrink them.
+_INPUT_LIST_ROWS = 8
+_OUTPUT_LIST_ROWS = 4
+
+
+def _display_path(path: str, kind: str) -> str:
+    """Directories end in "/" so they stand out from files in a mixed list."""
+    if kind == _DIRECTORY and not path.endswith(("/", "\\")):
+        return path + "/"
+    return path
+
+
+def _format_section_title(title: str, auto: int, added: int, selected: int) -> str:
+    """The section title with its non-zero counts, e.g. "Attach input files (2 auto, 1 added)"."""
+    counts = []
+    if auto:
+        counts.append(tr("{count} auto").format(count=auto))
+    if added:
+        counts.append(tr("{count} added").format(count=added))
+    if selected:
+        counts.append(tr("{count} selected").format(count=selected))
+    if not counts:
+        return title
+    return tr("{title} ({counts})").format(title=title, counts=", ".join(counts))
+
+
+def _set_visible_rows(list_widget: QListWidget, rows: int) -> None:
+    probe = QListWidgetItem("X")
+    list_widget.addItem(probe)
+    row_height = list_widget.sizeHintForRow(0)
+    list_widget.takeItem(0)
+    list_widget.setFixedHeight(rows * row_height + 2 * list_widget.frameWidth())
+
+
+@dataclass
+class _AttachmentCollection:
+    """One kind of path (file or directory) shown in a list, split into auto-detected and added."""
+
+    kind: str
+    auto_detected: set[str]
+    added: set[str]
+
+
+@dataclass
+class _AttachmentSection:
+    title: str
+    group: QGroupBox
+    list_widget: QListWidget
+    controls: JobAttachmentsControlsWidget
+    collections: list[_AttachmentCollection]
+
 
 class JobAttachmentsWidget(QWidget):
     """
     The Widget for showing which files and folders will be attached, and to let the user configure more.
     The files and folders in auto_detected_attachments cannot be removed from the list, but they can
     be hidden or shown.
+
+    Input files and input directories share one list; directories show a trailing "/".
 
     Args:
         auto_detected_attachments (FlatAssetReferences): The job attachments that were automatically detected
@@ -58,76 +117,33 @@ class JobAttachmentsWidget(QWidget):
 
     def _build_ui(self) -> None:
         tab_layout = QVBoxLayout(self)
+        # The lists have fixed heights; keep the sections together at the top.
+        tab_layout.setAlignment(Qt.AlignTop)
 
-        # Create a group box for general settings
-        size_policy = QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        size_policy.setVerticalStretch(10)
         self.general_group = QGroupBox(tr("General submission settings"), self)
         tab_layout.addWidget(self.general_group)
-        self.general_group.setSizePolicy(size_policy)
         general_layout = QVBoxLayout(self.general_group)
-
-        # Create a group box for each type of attachment
-        self.input_files_group = QGroupBox(tr("Attach input files"), self)
-        size_policy = QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        size_policy.setVerticalStretch(80)
-        tab_layout.addWidget(self.input_files_group)
-        self.input_files_group.setSizePolicy(size_policy)
-        input_files_layout = QVBoxLayout(self.input_files_group)
-
-        self.input_directories_group = QGroupBox(tr("Attach input directories"), self)
-        size_policy = QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        size_policy.setVerticalStretch(10)
-        self.input_directories_group.setSizePolicy(size_policy)
-        tab_layout.addWidget(self.input_directories_group)
-        input_directories_layout = QVBoxLayout(self.input_directories_group)
-
-        self.output_directories_group = QGroupBox(tr("Specify output directories"), self)
-        size_policy = QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        size_policy.setVerticalStretch(10)
-        self.output_directories_group.setSizePolicy(size_policy)
-        tab_layout.addWidget(self.output_directories_group)
-        output_directories_layout = QVBoxLayout(self.output_directories_group)
-
-        # General settings
         self.general_settings = JobAttachmentsGeneralWidget(self)
         general_layout.addWidget(self.general_settings)
 
-        # The "Attach Input Files" attachments
-        self.input_files_controls = JobAttachmentsControlsWidget(self)
-        self.input_files_controls.show_auto_detected.stateChanged.connect(
-            self.show_auto_detected_change
-        )
-        self.input_files_controls.add.clicked.connect(self._add_input_files)
-        self.input_files_controls.remove_selected.clicked.connect(self._remove_selected_input_files)
-        self.input_files = QListWidget(parent=self)
-        self.input_files.itemSelectionChanged.connect(self._update_status_messages)
-        self.input_files.setSortingEnabled(False)
-        self.input_files.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.input_files.setAlternatingRowColors(True)
+        # Input files and input directories
+        self.input_files_group = QGroupBox(tr("Attach input files"), self)
+        tab_layout.addWidget(self.input_files_group)
+        input_layout = QVBoxLayout(self.input_files_group)
+        self.input_controls = JobAttachmentsControlsWidget(self, include_add_directory=True)
+        self.input_controls.show_auto_detected.stateChanged.connect(self.show_auto_detected_change)
+        self.input_controls.add.clicked.connect(self._add_input_files)
+        assert self.input_controls.add_directory is not None
+        self.input_controls.add_directory.clicked.connect(self._add_input_directory)
+        self.input_controls.remove_selected.clicked.connect(self._remove_selected_inputs)
+        self.input_list = self._build_list_widget(_INPUT_LIST_ROWS)
+        input_layout.addWidget(self.input_controls)
+        input_layout.addWidget(self.input_list)
 
-        input_files_layout.addWidget(self.input_files_controls)
-        input_files_layout.addWidget(self.input_files)
-
-        # The "Attach input directories" attachments
-        self.input_directories_controls = JobAttachmentsControlsWidget(self)
-        self.input_directories_controls.show_auto_detected.stateChanged.connect(
-            self.show_auto_detected_change
-        )
-        self.input_directories_controls.add.clicked.connect(self._add_input_directory)
-        self.input_directories_controls.remove_selected.clicked.connect(
-            self._remove_selected_input_directories
-        )
-        self.input_directories = QListWidget(parent=self)
-        self.input_directories.itemSelectionChanged.connect(self._update_status_messages)
-        self.input_directories.setSortingEnabled(False)
-        self.input_directories.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.input_directories.setAlternatingRowColors(True)
-
-        input_directories_layout.addWidget(self.input_directories_controls)
-        input_directories_layout.addWidget(self.input_directories)
-
-        # The "Specify output directories" attachments
+        # Output directories
+        self.output_directories_group = QGroupBox(tr("Specify output directories"), self)
+        tab_layout.addWidget(self.output_directories_group)
+        output_layout = QVBoxLayout(self.output_directories_group)
         self.output_directories_controls = JobAttachmentsControlsWidget(self)
         self.output_directories_controls.show_auto_detected.stateChanged.connect(
             self.show_auto_detected_change
@@ -136,39 +152,47 @@ class JobAttachmentsWidget(QWidget):
         self.output_directories_controls.remove_selected.clicked.connect(
             self._remove_selected_output_directories
         )
-        self.output_directories = QListWidget(parent=self)
-        self.output_directories.itemSelectionChanged.connect(self._update_status_messages)
-        self.output_directories.setSortingEnabled(False)
-        self.output_directories.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.output_directories.setAlternatingRowColors(True)
+        self.output_directories = self._build_list_widget(_OUTPUT_LIST_ROWS)
+        output_layout.addWidget(self.output_directories_controls)
+        output_layout.addWidget(self.output_directories)
 
-        output_directories_layout.addWidget(self.output_directories_controls)
-        output_directories_layout.addWidget(self.output_directories)
+        self._sections = self._build_sections()
 
-        self.attachments_controls = self._build_attachment_controls()
+    def _build_list_widget(self, rows: int) -> QListWidget:
+        list_widget = QListWidget(parent=self)
+        list_widget.itemSelectionChanged.connect(self._update_section_titles)
+        list_widget.setSortingEnabled(False)
+        list_widget.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        list_widget.setAlternatingRowColors(True)
+        _set_visible_rows(list_widget, rows)
+        return list_widget
 
-    def _build_attachment_controls(
-        self,
-    ) -> list[tuple[set[str], set[str], QListWidget, JobAttachmentsControlsWidget]]:
-        # Put all the controls in a list of tuples for structured processing
+    def _build_sections(self) -> list[_AttachmentSection]:
+        auto = self.auto_detected_attachments
+        added = self.attachments
         return [
-            (
-                self.auto_detected_attachments.input_filenames,
-                self.attachments.input_filenames,
-                self.input_files,
-                self.input_files_controls,
+            _AttachmentSection(
+                tr("Attach input files"),
+                self.input_files_group,
+                self.input_list,
+                self.input_controls,
+                [
+                    _AttachmentCollection(_FILE, auto.input_filenames, added.input_filenames),
+                    _AttachmentCollection(
+                        _DIRECTORY, auto.input_directories, added.input_directories
+                    ),
+                ],
             ),
-            (
-                self.auto_detected_attachments.input_directories,
-                self.attachments.input_directories,
-                self.input_directories,
-                self.input_directories_controls,
-            ),
-            (
-                self.auto_detected_attachments.output_directories,
-                self.attachments.output_directories,
+            _AttachmentSection(
+                tr("Specify output directories"),
+                self.output_directories_group,
                 self.output_directories,
                 self.output_directories_controls,
+                [
+                    _AttachmentCollection(
+                        _DIRECTORY, auto.output_directories, added.output_directories
+                    ),
+                ],
             ),
         ]
 
@@ -182,53 +206,70 @@ class JobAttachmentsWidget(QWidget):
             self.auto_detected_attachments = auto_detected_attachments
         if attachments:
             self.attachments = attachments
-        self.attachments_controls = self._build_attachment_controls()
+        self._sections = self._build_sections()
         self._populate_attachment_lists()
 
-    def _set_attachments_list(
-        self, list_widget: QListWidget, auto_detected_paths: set[str], paths: set[str]
-    ):
-        with block_signals(list_widget):
-            list_widget.clear()
-            if auto_detected_paths:
-                italic_font = list_widget.font()
-                italic_font.setItalic(True)
-                for path in auto_detected_paths:
-                    item = QListWidgetItem()
-                    item.setText(path)
-                    item.setFont(italic_font)
-                    list_widget.addItem(item)
-            list_widget.addItems(list(paths))
-            list_widget.sortItems()
-
     def _populate_attachment_lists(self) -> None:
-        """Initializes the lists of job attachments. Removes any auto-detected attachments from the added attachments sets."""
-        for auto_detected_set, added_set, list_widget, controls_widget in self.attachments_controls:
-            added_set.difference_update(auto_detected_set)
-            if controls_widget.show_auto_detected.isChecked():
-                self._set_attachments_list(
-                    list_widget,
-                    auto_detected_set,
-                    added_set,
-                )
-            else:
-                self._set_attachments_list(
-                    list_widget,
-                    set(),
-                    added_set,
-                )
-        self._update_status_messages()
+        """Fills the lists of job attachments. Removes any auto-detected attachments from the added attachments sets."""
+        for section in self._sections:
+            show_auto_detected = section.controls.show_auto_detected.isChecked()
+            list_widget = section.list_widget
+            italic_font = list_widget.font()
+            italic_font.setItalic(True)
+            with block_signals(list_widget):
+                list_widget.clear()
+                for collection in section.collections:
+                    collection.added.difference_update(collection.auto_detected)
+                    if show_auto_detected:
+                        for path in collection.auto_detected:
+                            item = self._new_item(path, collection.kind)
+                            item.setFont(italic_font)
+                            list_widget.addItem(item)
+                    for path in collection.added:
+                        list_widget.addItem(self._new_item(path, collection.kind))
+                list_widget.sortItems()
+        self._update_section_titles()
+
+    @staticmethod
+    def _new_item(path: str, kind: str) -> QListWidgetItem:
+        item = QListWidgetItem(_display_path(path, kind))
+        item.setData(_PATH_ROLE, path)
+        item.setData(_KIND_ROLE, kind)
+        return item
 
     def show_auto_detected_change(self, _: int):
         # When one of the "Show Auto-detected" checkboxes changes state, re-populate the lists
         self._populate_attachment_lists()
 
-    def _update_status_messages(self) -> None:
-        """Updates the status messages for each list to have the counts."""
-        for auto_detected_set, added_set, list_widget, controls_widget in self.attachments_controls:
-            selected_count = len(list_widget.selectedItems())
-            controls_widget.status_message.setText(
-                f"{len(auto_detected_set)} auto, {len(added_set)} added, {selected_count} selected"
+    def _update_section_titles(self) -> None:
+        """Shows each section's counts in its title."""
+        for section in self._sections:
+            section.group.setTitle(
+                _format_section_title(
+                    section.title,
+                    auto=sum(len(c.auto_detected) for c in section.collections),
+                    added=sum(len(c.added) for c in section.collections),
+                    selected=len(section.list_widget.selectedItems()),
+                )
+            )
+
+    def _remove_selected(self, section: _AttachmentSection) -> None:
+        """Removes the selected items from the added attachments, never the auto-detected ones."""
+        selected = [
+            (item.data(_KIND_ROLE), item.data(_PATH_ROLE))
+            for item in section.list_widget.selectedItems()
+        ]
+        unremoved_count = 0
+        for collection in section.collections:
+            paths = {path for kind, path in selected if kind == collection.kind}
+            unremoved_count += len(collection.auto_detected.intersection(paths))
+            collection.added.difference_update(paths)
+        self._populate_attachment_lists()
+        if unremoved_count:
+            QMessageBox.warning(  # type: ignore[call-arg]
+                self,
+                "Some paths were not removed",
+                f"The selected paths from the auto-detected list ({unremoved_count} items) were not removed.",
             )
 
     def _add_input_files(self) -> None:
@@ -237,82 +278,34 @@ class JobAttachmentsWidget(QWidget):
         )
 
         if new_files:
-            # Normalize the paths
             paths = set(os.path.normpath(path) for path in new_files)
-            # Remove any that are from the auto-detected set
             paths.difference_update(self.auto_detected_attachments.input_filenames)
-            # Add them to the attachments
             self.attachments.input_filenames.update(paths)
             self._populate_attachment_lists()
 
-    def _remove_selected_input_files(self) -> None:
-        selected_files = [item.text() for item in self.input_files.selectedItems()]
-        unremoved_files = self.auto_detected_attachments.input_filenames.intersection(
-            selected_files
-        )
-        # Remove the selected items only from the added attachments, not the auto-detected ones
-        self.attachments.input_filenames.difference_update(selected_files)
-        self._populate_attachment_lists()
-        if unremoved_files:
-            QMessageBox.warning(  # type: ignore[call-arg]
-                self,
-                "Some files were not removed",
-                f"The selected files from the auto-detected list ({len(unremoved_files)} items) were not removed.",
-            )
+    def _remove_selected_inputs(self) -> None:
+        self._remove_selected(self._sections[0])
 
     def _add_input_directory(self) -> None:
         new_dir = QFileDialog.getExistingDirectory(self, "Select a directory to attach to your job")
 
         if new_dir:
-            # Normalize the path
             new_dir = os.path.normpath(new_dir)
-            # Check if it's in the auto-detected set
             if new_dir not in self.auto_detected_attachments.input_directories:
-                # Add it to the attachments
                 self.attachments.input_directories.add(new_dir)
                 self._populate_attachment_lists()
-
-    def _remove_selected_input_directories(self) -> None:
-        selected_dirs = [item.text() for item in self.input_directories.selectedItems()]
-        unremoved_dirs = self.auto_detected_attachments.input_directories.intersection(
-            selected_dirs
-        )
-        # Remove the selected items only from the added attachments, not the auto-detected ones
-        self.attachments.input_directories.difference_update(selected_dirs)
-        self._populate_attachment_lists()
-        if unremoved_dirs:
-            QMessageBox.warning(  # type: ignore[call-arg]
-                self,
-                "Some directories were not removed",
-                f"The selected directories from the auto-detected list ({len(unremoved_dirs)} items) were not removed.",
-            )
 
     def _add_output_directory(self) -> None:
         new_dir = QFileDialog.getExistingDirectory(self, "Select an output directory of your job")
 
         if new_dir:
-            # Normalize the path
             new_dir = os.path.normpath(new_dir)
-            # Check if it's in the auto-detected set
             if new_dir not in self.auto_detected_attachments.output_directories:
-                # Add it to the attachments
                 self.attachments.output_directories.add(new_dir)
                 self._populate_attachment_lists()
 
     def _remove_selected_output_directories(self) -> None:
-        selected_dirs = [item.text() for item in self.output_directories.selectedItems()]
-        unremoved_dirs = self.auto_detected_attachments.output_directories.intersection(
-            selected_dirs
-        )
-        # Remove the selected items only from the added attachments, not the auto-detected ones
-        self.attachments.output_directories.difference_update(selected_dirs)
-        self._populate_attachment_lists()
-        if unremoved_dirs:
-            QMessageBox.warning(  # type: ignore[call-arg]
-                self,
-                "Some directories were not removed",
-                f"The selected directories from the auto-detected list ({len(unremoved_dirs)} items) were not removed.",
-            )
+        self._remove_selected(self._sections[1])
 
     def get_asset_references(self) -> AssetReferences:
         """
@@ -347,23 +340,34 @@ class JobAttachmentsControlsWidget(QWidget):
     """
     A Widget that contains buttons for the actions to add/remove files or directories
     in a job attachments list.
+
+    Args:
+        include_add_directory: Label the add button "Add files..." and add an
+            "Add directory..." button beside it, for a list that holds both.
     """
 
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self, parent: Optional[QWidget] = None, include_add_directory: bool = False
+    ) -> None:
         super().__init__(parent=parent)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
-        self.add = QPushButton(tr("Add..."), parent=self)
+        self.add = QPushButton(
+            tr("Add files...") if include_add_directory else tr("Add..."), parent=self
+        )
         layout.addWidget(self.add)
+
+        self.add_directory: Optional[QPushButton] = None
+        if include_add_directory:
+            self.add_directory = QPushButton(tr("Add directory..."), parent=self)
+            layout.addWidget(self.add_directory)
 
         self.remove_selected = QPushButton(tr("Remove selected"), parent=self)
         layout.addWidget(self.remove_selected)
 
-        self.status_message = QLabel("0 total")
-        self.status_message.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
-        layout.addWidget(self.status_message)
+        layout.addStretch()
 
         self.show_auto_detected = QCheckBox(tr("Show auto-detected"), parent=self)
         self.show_auto_detected.setChecked(True)

@@ -6,6 +6,8 @@
   "AWS Deadline Cloud workstation configuration": "AWS Deadline Cloud ワークステーション設定",
   "AWS profile": "AWS プロファイル",
   "About": "バージョン情報",
+  "Add directory...": "ディレクトリを追加...",
+  "Add files...": "ファイルを追加...",
   "Application Restart Required": "アプリケーションの再起動が必要です",
   "Add": "追加",
   "Add amount": "量を追加",
@@ -18,7 +20,6 @@
   "Any": "任意",
   "Apply": "適用",
   "Array parameter values": "配列パラメータ値",
-  "Attach input directories": "入力ディレクトリを添付",
   "Attach input files": "入力ファイルを添付",
   "Attribute name": "属性名",
   "Auto accept prompt defaults": "デフォルト値を自動的に受け入れる",
@@ -149,6 +150,9 @@
   "Use array parameter": "配列パラメータを使用",
   "Value(s)": "値",
   "You are authenticated with the profile '{profile}', but this profile is unable to call AWS Deadline Cloud ListFarms and unable to submit jobs to AWS Deadline Cloud.\n\nTo resolve this issue:\n• Check that there aren't any environment variables pointing to the wrong AWS region (e.g., AWS_DEFAULT_REGION)\n• If you are not using a Deadline Cloud Monitor profile, check that the profile has permissions for these AWS Deadline Cloud APIs needed for submitting:\n  • deadline:AssumeQueueRoleForUser\n  • deadline:CreateJob\n  • deadline:GetJob\n  • deadline:GetQueue\n  • deadline:GetQueueEnvironment\n  • deadline:GetStorageProfileForQueue\n  • deadline:GetStorageProfile\n  • deadline:ListFarms\n  • deadline:ListQueues\n  • deadline:ListQueueEnvironments\n  • deadline:ListStorageProfilesForQueue": "プロファイル '{profile}' で認証されていますが、このプロファイルは AWS Deadline Cloud ListFarms を呼び出すことができず、AWS Deadline Cloud にジョブを送信できません。\n\nこの問題を解決するには:\n• 誤った AWS リージョンを指す環境変数 (AWS_DEFAULT_REGION など) がないことを確認してください\n• Deadline Cloud Monitor プロファイルを使用していない場合は、プロファイルに送信に必要な次の AWS Deadline Cloud API のアクセス許可があることを確認してください:\n  • deadline:AssumeQueueRoleForUser\n  • deadline:CreateJob\n  • deadline:GetJob\n  • deadline:GetQueue\n  • deadline:GetQueueEnvironment\n  • deadline:GetStorageProfileForQueue\n  • deadline:GetStorageProfile\n  • deadline:ListFarms\n  • deadline:ListQueues\n  • deadline:ListQueueEnvironments\n  • deadline:ListStorageProfilesForQueue",
+  "{count} added": "追加 {count} 件",
+  "{count} auto": "自動 {count} 件",
+  "{count} selected": "選択 {count} 件",
   "{profile}  -  You are logged out.": "{profile}  -  ログアウトしています。",
   "{profile} doesn't have access permissions to submit a job.": "{profile} にはジョブを送信するアクセス許可がありません。",
   "{submitter} job submission": "{submitter} ジョブ送信",
@@ -182,5 +186,6 @@
   "Select directory": "ディレクトリを選択",
   "A required dependency is missing for the profile '{profile}'.": "A required dependency is missing for the profile '{profile}'.",
   "Missing Dependency": "Missing Dependency",
-  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}"
+  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}",
+  "{title} ({counts})": "{title} ({counts})"
 }
