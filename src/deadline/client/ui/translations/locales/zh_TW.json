@@ -183,7 +183,7 @@
   "A required dependency is missing for the profile '{profile}'.": "A required dependency is missing for the profile '{profile}'.",
   "Missing Dependency": "Missing Dependency",
   "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}",
-  "Advanced settings": "進階設定",
+  "Additional job properties": "其他工作屬性",
   "Lowest": "最低",
   "Low": "低",
   "Medium": "中",

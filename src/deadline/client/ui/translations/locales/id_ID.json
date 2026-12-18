@@ -183,7 +183,7 @@
   "A required dependency is missing for the profile '{profile}'.": "A required dependency is missing for the profile '{profile}'.",
   "Missing Dependency": "Missing Dependency",
   "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}",
-  "Advanced settings": "Pengaturan lanjutan",
+  "Additional job properties": "Properti pekerjaan tambahan",
   "Lowest": "Terendah",
   "Low": "Rendah",
   "Medium": "Sedang",

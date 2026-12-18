@@ -366,7 +366,6 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         )
         self.max_failed_tasks_count_box = QSpinBox(parent=self)
         self.max_failed_tasks_count_box.setRange(0, 2147483647)
-        self.layout.addRow(self.max_failed_tasks_count_box_label, self.max_failed_tasks_count_box)
 
         self.max_retries_per_task_box_label = QLabel(tr("Maximum retries per task"))
         self.max_retries_per_task_box_label.setToolTip(
@@ -374,7 +373,6 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         )
         self.max_retries_per_task_box = QSpinBox(parent=self)
         self.max_retries_per_task_box.setRange(0, 2147483647)
-        self.layout.addRow(self.max_retries_per_task_box_label, self.max_retries_per_task_box)
 
         self.max_worker_count_box_label = QLabel(tr("Maximum worker count"))
         self.max_worker_count_box_label.setToolTip(tr("Maximum worker count of job."))
@@ -397,11 +395,15 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         # Settings most artists don't need to change are collapsed by default. The
         # section opens on its own when a value differs from the default, so a
         # non-default setting is never hidden from the user.
-        self.advanced_section = ExpandableSection(tr("Advanced settings"), parent=self)
+        self.advanced_section = ExpandableSection(tr("Additional job properties"), parent=self)
         advanced_content = QWidget()
         advanced_layout = QFormLayout(advanced_content)
         advanced_layout.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         advanced_layout.addRow(self.initial_status_box_label, self.initial_status_box)
+        advanced_layout.addRow(
+            self.max_failed_tasks_count_box_label, self.max_failed_tasks_count_box
+        )
+        advanced_layout.addRow(self.max_retries_per_task_box_label, self.max_retries_per_task_box)
         advanced_layout.addRow(self.max_worker_count_box_label, self.max_worker_count_layout)
         self.advanced_section.set_content(advanced_content)
         self.layout.addRow(self.advanced_section)
@@ -410,10 +412,17 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         self.priority_level_label.setText(_priority_level_name(value))
 
     def _expand_advanced_if_non_default(self):
-        """Open the Advanced settings section if any setting in it isn't the default."""
+        """Open the Additional job properties section if any setting in it isn't the default.
+
+        The failed-task and retry defaults are the workstation's configured settings.
+        """
         if (
             self.initial_status_box.currentText() != "READY"
             or self.limited_max_worker_count.isChecked()
+            or self.max_failed_tasks_count_box.value()
+            != int(get_setting("settings.max_failed_tasks_count"))
+            or self.max_retries_per_task_box.value()
+            != int(get_setting("settings.max_retries_per_task"))
         ):
             self.advanced_section.set_expanded(True)
 
