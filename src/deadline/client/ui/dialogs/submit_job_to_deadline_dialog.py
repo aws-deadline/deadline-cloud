@@ -18,6 +18,7 @@ from qtpy.QtWidgets import (  # pylint: disable=import-error; type: ignore
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QLabel,
     QMessageBox,
@@ -230,6 +231,9 @@ class SubmitJobToDeadlineDialog(QDialog):
         man_layout = QFormLayout()
         self.lyt.addLayout(man_layout)
         self.tabs = QTabWidget()
+        # Document mode drops the framed pane around each page; the dialog window is
+        # already the container, so the page content sits directly under the tab bar.
+        self.tabs.setDocumentMode(True)
         self.lyt.addWidget(self.tabs)
 
         self._build_shared_job_settings_tab(initial_job_settings, initial_shared_parameter_values)
@@ -370,6 +374,7 @@ class SubmitJobToDeadlineDialog(QDialog):
 
     def _build_shared_job_settings_tab(self, initial_job_settings, initial_shared_parameter_values):
         self.shared_job_settings_tab = QScrollArea()
+        self.shared_job_settings_tab.setFrameShape(QFrame.NoFrame)
         self.tabs.addTab(self.shared_job_settings_tab, tr("Job settings"))
         self.shared_job_settings = SharedJobSettingsWidget(
             initial_settings=initial_job_settings,
@@ -414,6 +419,7 @@ class SubmitJobToDeadlineDialog(QDialog):
         self, auto_detected_attachments: AssetReferences, attachments: AssetReferences
     ):
         self.job_attachments_tab = QScrollArea()
+        self.job_attachments_tab.setFrameShape(QFrame.NoFrame)
         self.tabs.addTab(self.job_attachments_tab, tr("Job attachments"))
         self.job_attachments = JobAttachmentsWidget(
             auto_detected_attachments, attachments, parent=self
@@ -424,6 +430,7 @@ class SubmitJobToDeadlineDialog(QDialog):
     def _build_host_requirements_tab(self, host_requirements: Optional[HostRequirements]):
         self.host_requirements = HostRequirementsWidget()
         self.host_requirements_tab = QScrollArea()
+        self.host_requirements_tab.setFrameShape(QFrame.NoFrame)
         self.tabs.addTab(self.host_requirements_tab, tr("Host requirements"))
         self.host_requirements_tab.setWidget(self.host_requirements)
         self.host_requirements_tab.setWidgetResizable(True)
