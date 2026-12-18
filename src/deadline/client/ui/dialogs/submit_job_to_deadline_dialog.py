@@ -423,8 +423,15 @@ class SubmitJobToDeadlineDialog(QDialog):
 
     def _add_collapsed_section(self, title: str, content: QWidget) -> ExpandableSection:
         """Add a collapsed section to the bottom of the page, aligned with the sections above."""
-        section = ExpandableSection(title, parent=self.page)
+        # Line the section's group boxes up with the ones above: no extra indent from
+        # the section, and none from the content's own layout margins.
+        section = ExpandableSection(title, disable_content_paddings=True, parent=self.page)
         section.set_header_style("font-weight: bold;")
+        content_layout = content.layout()
+        if content_layout is not None:
+            content_layout.setContentsMargins(0, 0, 0, 0)
+        # A small gap between the header and the first box in the section.
+        content.setContentsMargins(0, 6, 0, 0)
         section.set_content(content)
         section.setContentsMargins(11, 4, 11, 4)
         section.toggled.connect(self._fit_width_to_page)
