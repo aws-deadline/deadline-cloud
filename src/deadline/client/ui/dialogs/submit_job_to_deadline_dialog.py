@@ -84,6 +84,16 @@ class OnCreateJobBundleCallback(Protocol):
     ) -> Optional[dict[str, Any]]: ...
 
 
+# Keeps a group box's title and contents but draws no frame around them. Scoped by
+# a property so group boxes created inside it later (for example custom host
+# requirement cards) keep their frames.
+_FRAMELESS_GROUP_BOX_QSS = (
+    'QGroupBox[deadlineFrameless="true"] { border: none; margin-top: 1.4em; padding-top: 0px; }'
+    'QGroupBox[deadlineFrameless="true"]::title { subcontrol-origin: margin;'
+    " subcontrol-position: top left; left: 0px; padding: 0px; }"
+)
+
+
 class SubmitJobToDeadlineDialog(QDialog):
     """
     A widget containing all the standard tabs for submitting an AWS Deadline Cloud job.
@@ -423,16 +433,27 @@ class SubmitJobToDeadlineDialog(QDialog):
 
     def _add_collapsed_section(self, title: str, content: QWidget) -> ExpandableSection:
         """Add a collapsed section to the bottom of the page, aligned with the sections above."""
-        # Line the section's group boxes up with the ones above: no extra indent from
-        # the section, and none from the content's own layout margins.
+        # One container per section, like the boxes above: the content's own group
+        # boxes go flat (title, no frame) inside a single untitled box.
         section = ExpandableSection(title, disable_content_paddings=True, parent=self.page)
         section.set_header_style("font-weight: bold;")
+        # Styles other than macOS (Fusion, Windows, DCC styles) still frame flat group
+        # boxes, so drop the frame there with a style sheet scoped to these boxes.
+        draws_flat_frames = self.style().objectName().lower() != "macos"
+        for group in content.findChildren(QGroupBox):
+            group.setFlat(True)
+            if draws_flat_frames:
+                group.setProperty("deadlineFrameless", True)
+                group.setStyleSheet(_FRAMELESS_GROUP_BOX_QSS)
         content_layout = content.layout()
         if content_layout is not None:
             content_layout.setContentsMargins(0, 0, 0, 0)
-        # A small gap between the header and the first box in the section.
-        content.setContentsMargins(0, 6, 0, 0)
-        section.set_content(content)
+        container = QGroupBox()
+        container_layout = QVBoxLayout(container)
+        container_layout.addWidget(content)
+        # A small gap between the header and the container.
+        container.setContentsMargins(0, 6, 0, 0)
+        section.set_content(container)
         section.setContentsMargins(11, 4, 11, 4)
         section.toggled.connect(self._fit_width_to_page)
         self.page_layout.addWidget(section)
