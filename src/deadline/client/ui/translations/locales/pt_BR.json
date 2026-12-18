@@ -18,7 +18,6 @@
   "Any": "Qualquer",
   "Apply": "Aplicar",
   "Array parameter values": "Valores de parâmetros de matriz",
-  "Attach input directories": "Anexar diretórios de entrada",
   "Attach input files": "Anexar arquivos de entrada",
   "Attribute name": "Nome do atributo",
   "Auto accept prompt defaults": "Aceitar automaticamente padrões",
@@ -189,5 +188,11 @@
   "Caps how many workers can run this job at once. It doesn't add workers or make the job faster.": "Limita quantos workers podem executar este trabalho ao mesmo tempo. Não adiciona workers nem torna o trabalho mais rápido.",
   "Use all available workers": "Usar todos os workers disponíveis",
   "Limit workers to": "Limitar workers a",
-  "Default": "Padrão"
+  "Default": "Padrão",
+  "Add directory...": "Adicionar diretório...",
+  "Add files...": "Adicionar arquivos...",
+  "{count} added": "{count} adicionados",
+  "{count} auto": "{count} automáticos",
+  "{count} selected": "{count} selecionados",
+  "{title} ({counts})": "{title} ({counts})"
 }

@@ -18,7 +18,6 @@
   "Any": "모두",
   "Apply": "적용",
   "Array parameter values": "배열 파라미터 값",
-  "Attach input directories": "입력 디렉터리 연결",
   "Attach input files": "입력 파일 연결",
   "Attribute name": "속성 이름",
   "Auto accept prompt defaults": "기본값 자동 수락",
@@ -189,5 +188,11 @@
   "Caps how many workers can run this job at once. It doesn't add workers or make the job faster.": "이 작업을 동시에 실행할 수 있는 작업자 수를 제한합니다. 작업자를 추가하거나 작업 속도를 높이지 않습니다.",
   "Use all available workers": "사용 가능한 모든 작업자 사용",
   "Limit workers to": "작업자 수 제한:",
-  "Default": "기본값"
+  "Default": "기본값",
+  "Add directory...": "디렉터리 추가...",
+  "Add files...": "파일 추가...",
+  "{count} added": "추가 {count}개",
+  "{count} auto": "자동 {count}개",
+  "{count} selected": "선택 {count}개",
+  "{title} ({counts})": "{title} ({counts})"
 }

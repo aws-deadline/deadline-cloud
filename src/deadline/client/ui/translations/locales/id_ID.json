@@ -18,7 +18,6 @@
   "Any": "Apa saja",
   "Apply": "Terapkan",
   "Array parameter values": "Nilai parameter array",
-  "Attach input directories": "Lampirkan direktori input",
   "Attach input files": "Lampirkan file input",
   "Attribute name": "Nama atribut",
   "Auto accept prompt defaults": "Terima default secara otomatis",
@@ -189,5 +188,11 @@
   "Caps how many workers can run this job at once. It doesn't add workers or make the job faster.": "Membatasi berapa banyak worker yang dapat menjalankan pekerjaan ini sekaligus. Ini tidak menambah worker atau mempercepat pekerjaan.",
   "Use all available workers": "Gunakan semua worker yang tersedia",
   "Limit workers to": "Batasi worker hingga",
-  "Default": "Default"
+  "Default": "Default",
+  "Add directory...": "Tambah direktori...",
+  "Add files...": "Tambah file...",
+  "{count} added": "{count} ditambahkan",
+  "{count} auto": "{count} otomatis",
+  "{count} selected": "{count} dipilih",
+  "{title} ({counts})": "{title} ({counts})"
 }

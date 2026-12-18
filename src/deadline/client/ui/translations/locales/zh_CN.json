@@ -18,7 +18,6 @@
   "Any": "任意",
   "Apply": "应用",
   "Array parameter values": "数组参数值",
-  "Attach input directories": "附加输入目录",
   "Attach input files": "附加输入文件",
   "Attribute name": "属性名称",
   "Auto accept prompt defaults": "自动接受默认值",
@@ -189,5 +188,11 @@
   "Caps how many workers can run this job at once. It doesn't add workers or make the job faster.": "限制可同时运行此作业的工作主机数量。不会增加工作主机，也不会让作业更快。",
   "Use all available workers": "使用所有可用的工作主机",
   "Limit workers to": "将工作主机数量限制为",
-  "Default": "默认"
+  "Default": "默认",
+  "Add directory...": "添加目录...",
+  "Add files...": "添加文件...",
+  "{count} added": "已添加 {count} 个",
+  "{count} auto": "自动 {count} 个",
+  "{count} selected": "已选择 {count} 个",
+  "{title} ({counts})": "{title} ({counts})"
 }

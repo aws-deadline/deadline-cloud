@@ -18,7 +18,6 @@
   "Any": "Beliebig",
   "Apply": "Anwenden",
   "Array parameter values": "Array-Parameterwerte",
-  "Attach input directories": "Eingabeverzeichnisse anhängen",
   "Attach input files": "Eingabedateien anhängen",
   "Attribute name": "Attributname",
   "Auto accept prompt defaults": "Standardwerte automatisch akzeptieren",
@@ -189,5 +188,11 @@
   "Caps how many workers can run this job at once. It doesn't add workers or make the job faster.": "Begrenzt, wie viele Worker diesen Job gleichzeitig ausführen können. Es werden keine Worker hinzugefügt und der Job wird nicht schneller.",
   "Use all available workers": "Alle verfügbaren Worker verwenden",
   "Limit workers to": "Worker begrenzen auf",
-  "Default": "Standard"
+  "Default": "Standard",
+  "Add directory...": "Verzeichnis hinzufügen...",
+  "Add files...": "Dateien hinzufügen...",
+  "{count} added": "{count} hinzugefügt",
+  "{count} auto": "{count} automatisch",
+  "{count} selected": "{count} ausgewählt",
+  "{title} ({counts})": "{title} ({counts})"
 }

@@ -18,7 +18,6 @@
   "Any": "Quelconque",
   "Apply": "Appliquer",
   "Array parameter values": "Valeurs de paramètres de tableau",
-  "Attach input directories": "Joindre des répertoires d'entrée",
   "Attach input files": "Joindre des fichiers d'entrée",
   "Attribute name": "Nom d'attribut",
   "Auto accept prompt defaults": "Accepter automatiquement les valeurs par défaut",
@@ -189,5 +188,11 @@
   "Caps how many workers can run this job at once. It doesn't add workers or make the job faster.": "Limite le nombre de workers pouvant exécuter cette tâche simultanément. N'ajoute pas de workers et n'accélère pas la tâche.",
   "Use all available workers": "Utiliser tous les workers disponibles",
   "Limit workers to": "Limiter les workers à",
-  "Default": "Par défaut"
+  "Default": "Par défaut",
+  "Add directory...": "Ajouter un répertoire...",
+  "Add files...": "Ajouter des fichiers...",
+  "{count} added": "{count} ajoutés",
+  "{count} auto": "{count} automatiques",
+  "{count} selected": "{count} sélectionnés",
+  "{title} ({counts})": "{title} ({counts})"
 }

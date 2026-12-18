@@ -18,7 +18,6 @@
   "Any": "Herhangi",
   "Apply": "Uygula",
   "Array parameter values": "Dizi parametre değerleri",
-  "Attach input directories": "Giriş dizinlerini ekle",
   "Attach input files": "Giriş dosyalarını ekle",
   "Attribute name": "Öznitelik adı",
   "Auto accept prompt defaults": "Varsayılanları otomatik olarak kabul et",
@@ -189,5 +188,11 @@
   "Caps how many workers can run this job at once. It doesn't add workers or make the job faster.": "Bu işi aynı anda kaç worker'ın çalıştırabileceğini sınırlar. Worker eklemez veya işi hızlandırmaz.",
   "Use all available workers": "Tüm kullanılabilir worker'ları kullan",
   "Limit workers to": "Worker sayısını sınırla:",
-  "Default": "Varsayılan"
+  "Default": "Varsayılan",
+  "Add directory...": "Dizin ekle...",
+  "Add files...": "Dosya ekle...",
+  "{count} added": "{count} eklendi",
+  "{count} auto": "{count} otomatik",
+  "{count} selected": "{count} seçili",
+  "{title} ({counts})": "{title} ({counts})"
 }

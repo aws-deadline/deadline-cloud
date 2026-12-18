@@ -18,7 +18,6 @@
   "Any": "任意",
   "Apply": "適用",
   "Array parameter values": "配列パラメータ値",
-  "Attach input directories": "入力ディレクトリを添付",
   "Attach input files": "入力ファイルを添付",
   "Attribute name": "属性名",
   "Auto accept prompt defaults": "デフォルト値を自動的に受け入れる",
@@ -189,5 +188,11 @@
   "Caps how many workers can run this job at once. It doesn't add workers or make the job faster.": "このジョブを同時に実行できるワーカーの数を制限します。ワーカーが追加されたり、ジョブが速くなったりすることはありません。",
   "Use all available workers": "使用可能なすべてのワーカーを使用",
   "Limit workers to": "ワーカー数の上限:",
-  "Default": "デフォルト"
+  "Default": "デフォルト",
+  "Add directory...": "ディレクトリを追加...",
+  "Add files...": "ファイルを追加...",
+  "{count} added": "追加 {count} 件",
+  "{count} auto": "自動 {count} 件",
+  "{count} selected": "選択 {count} 件",
+  "{title} ({counts})": "{title} ({counts})"
 }
