@@ -18,11 +18,13 @@ from qtpy.QtWidgets import (  # pylint: disable=import-error; type: ignore
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QGroupBox,
     QLabel,
     QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -316,7 +318,7 @@ class SubmitJobToDeadlineDialog(QDialog):
                 )
             if farm_configured and queue_configured and not queue_valid:
                 issues.append(
-                    tr("Queue parameters are not valid. Check Shared job settings tab for details.")
+                    tr("Queue parameters are not valid. Check the Job settings tab for details.")
                 )
             if invalid_parameters:
                 issues.append(
@@ -348,7 +350,7 @@ class SubmitJobToDeadlineDialog(QDialog):
         self.shared_job_settings.refresh_queue_parameters()
 
     def _on_deadline_cloud_selection_changed(self):
-        """React to a farm/queue selection made on the Shared job settings tab.
+        """React to a farm/queue selection made on the Job settings tab.
 
         Only updates the Submit button state and reloads queue parameters; it does
         not re-list the resource combos (the controller has already cascaded their
@@ -368,7 +370,7 @@ class SubmitJobToDeadlineDialog(QDialog):
 
     def _build_shared_job_settings_tab(self, initial_job_settings, initial_shared_parameter_values):
         self.shared_job_settings_tab = QScrollArea()
-        self.tabs.addTab(self.shared_job_settings_tab, tr("Shared job settings"))
+        self.tabs.addTab(self.shared_job_settings_tab, tr("Job settings"))
         self.shared_job_settings = SharedJobSettingsWidget(
             initial_settings=initial_job_settings,
             initial_shared_parameter_values=initial_shared_parameter_values,
@@ -389,14 +391,20 @@ class SubmitJobToDeadlineDialog(QDialog):
         )
 
     def _build_job_settings_tab(self, job_setup_widget_type, initial_job_settings):
-        self.job_settings_tab = QScrollArea()
-        self.tabs.addTab(self.job_settings_tab, tr("Job-specific settings"))
-        self.job_settings_tab.setWidgetResizable(True)
-
+        """Build the submitter's job-specific settings as a section of the Job settings tab."""
         self.job_settings = job_setup_widget_type(
             initial_settings=initial_job_settings, parent=self
         )
-        self.job_settings_tab.setWidget(self.job_settings)
+        self.job_settings_box = QGroupBox(tr("Job-specific settings"))
+        # Job settings widgets were built to fill a whole tab and may end in an
+        # expanding spacer; keep the section only as tall as its content.
+        self.job_settings_box.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        job_settings_layout = QVBoxLayout(self.job_settings_box)
+        job_settings_layout.setContentsMargins(0, 0, 0, 0)
+        job_settings_layout.addWidget(self.job_settings)
+        self.shared_job_settings.set_job_specific_settings_widget(self.job_settings_box)
+        # The job-specific settings share the Job settings tab's scroll area.
+        self.job_settings_tab = self.shared_job_settings_tab
         if hasattr(self.job_settings, "parameter_changed"):
             self.job_settings.parameter_changed.connect(self.on_job_template_parameter_changed)
         if hasattr(self.job_settings, "valid_parameters"):

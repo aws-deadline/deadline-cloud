@@ -127,9 +127,12 @@ class SharedJobSettingsWidget(QWidget):  # pylint: disable=too-few-public-method
         )
         layout.addWidget(self.shared_job_properties_box)
 
-        # Breathing room between the Job Properties container and the Job submission
-        # settings group below it.
+        # Breathing room between the Job Properties container and the sections below it.
         layout.addSpacing(12)
+        # Position for the submitter's job-specific settings, set with
+        # set_job_specific_settings_widget, directly below Job Properties.
+        self._sections_layout = layout
+        self._job_specific_settings_index = layout.count()
 
         self.deadline_cloud_settings_box = DeadlineCloudSettingsWidget(parent=self)
         layout.addWidget(self.deadline_cloud_settings_box)
@@ -172,6 +175,11 @@ class SharedJobSettingsWidget(QWidget):  # pylint: disable=too-few-public-method
         for name, value in initial_shared_parameter_values.items():
             if name.startswith("deadline:"):
                 self.set_parameter_value({"name": name, "value": value})
+
+    def set_job_specific_settings_widget(self, widget: QWidget) -> None:
+        """Show the submitter's job-specific settings below Job Properties."""
+        self._sections_layout.insertWidget(self._job_specific_settings_index, widget)
+        self._sections_layout.insertSpacing(self._job_specific_settings_index + 1, 12)
 
     def refresh_ui(self, job_settings: Any, load_new_bundle: bool = False):
         # Refresh the job settings in the UI
