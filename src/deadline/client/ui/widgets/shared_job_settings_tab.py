@@ -44,8 +44,11 @@ _logger = getLogger(__name__)
 
 
 # Job priority runs from 0 to 100 (default 50). The level name shown next to
-# the value: 0-19 Lowest, 20-39 Low, 40-60 Medium, 61-80 High, 81-100 Highest.
+# the value: 0-19 Lowest, 20-39 Low, 40-60 Medium (50 shows Default),
+# 61-80 High, 81-100 Highest.
 def _priority_level_name(priority: int) -> str:
+    if priority == 50:
+        return tr("Default")
     if priority < 20:
         return tr("Lowest")
     if priority < 40:
@@ -348,7 +351,7 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
                 self.priority_level_label.fontMetrics().horizontalAdvance(
                     _priority_level_name(value)
                 )
-                for value in (0, 20, 40, 61, 81)
+                for value in (0, 20, 40, 50, 61, 81)
             )
         )
         self.priority_slider.valueChanged.connect(self.priority_box.setValue)

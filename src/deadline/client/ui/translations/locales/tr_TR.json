@@ -189,5 +189,6 @@
   "Worker limit": "Worker sınırı",
   "Caps how many workers can run this job at once. It doesn't add workers or make the job faster.": "Bu işi aynı anda kaç worker'ın çalıştırabileceğini sınırlar. Worker eklemez veya işi hızlandırmaz.",
   "Use all available workers": "Tüm kullanılabilir worker'ları kullan",
-  "Limit workers to": "Worker sayısını sınırla:"
+  "Limit workers to": "Worker sayısını sınırla:",
+  "Default": "Varsayılan"
 }

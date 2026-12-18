@@ -189,5 +189,6 @@
   "Worker limit": "工作主机数量上限",
   "Caps how many workers can run this job at once. It doesn't add workers or make the job faster.": "限制可同时运行此作业的工作主机数量。不会增加工作主机，也不会让作业更快。",
   "Use all available workers": "使用所有可用的工作主机",
-  "Limit workers to": "将工作主机数量限制为"
+  "Limit workers to": "将工作主机数量限制为",
+  "Default": "默认"
 }

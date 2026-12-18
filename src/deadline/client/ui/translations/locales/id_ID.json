@@ -189,5 +189,6 @@
   "Worker limit": "Batas worker",
   "Caps how many workers can run this job at once. It doesn't add workers or make the job faster.": "Membatasi berapa banyak worker yang dapat menjalankan pekerjaan ini sekaligus. Ini tidak menambah worker atau mempercepat pekerjaan.",
   "Use all available workers": "Gunakan semua worker yang tersedia",
-  "Limit workers to": "Batasi worker hingga"
+  "Limit workers to": "Batasi worker hingga",
+  "Default": "Default"
 }

@@ -189,5 +189,6 @@
   "Worker limit": "Worker limit",
   "Caps how many workers can run this job at once. It doesn't add workers or make the job faster.": "Caps how many workers can run this job at once. It doesn't add workers or make the job faster.",
   "Use all available workers": "Use all available workers",
-  "Limit workers to": "Limit workers to"
+  "Limit workers to": "Limit workers to",
+  "Default": "Default"
 }
