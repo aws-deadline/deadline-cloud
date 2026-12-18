@@ -26,7 +26,6 @@ from qtpy.QtWidgets import (  # pylint: disable=import-error; type: ignore
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -53,6 +52,7 @@ from ...job_bundle._repository import (
     sanitize_bundle_name as _sanitize_bundle_name,
 )
 from ..widgets.deadline_authentication_status_widget import DeadlineAuthenticationStatusWidget
+from ..widgets.expandable_section import ExpandableSection
 from ..widgets.job_attachments_tab import JobAttachmentsWidget
 from ..widgets.shared_job_settings_tab import SharedJobSettingsWidget
 from ..widgets.host_requirements_tab import HostRequirementsWidget
@@ -230,11 +230,17 @@ class SubmitJobToDeadlineDialog(QDialog):
 
         man_layout = QFormLayout()
         self.lyt.addLayout(man_layout)
-        self.tabs = QTabWidget()
-        # Document mode drops the framed pane around each page; the dialog window is
-        # already the container, so the page content sits directly under the tab bar.
-        self.tabs.setDocumentMode(True)
-        self.lyt.addWidget(self.tabs)
+        # One scrolling page: job settings first, then collapsed sections for the
+        # settings most submissions leave alone. The dialog window is the container.
+        self.page_scroll = QScrollArea()
+        self.page_scroll.setFrameShape(QFrame.NoFrame)
+        self.page_scroll.setWidgetResizable(True)
+        self.page_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.page = QWidget()
+        self.page_layout = QVBoxLayout(self.page)
+        self.page_layout.setContentsMargins(0, 0, 0, 0)
+        self.page_scroll.setWidget(self.page)
+        self.lyt.addWidget(self.page_scroll)
 
         self._build_shared_job_settings_tab(initial_job_settings, initial_shared_parameter_values)
         self._build_job_settings_tab(job_setup_widget_type, initial_job_settings)
@@ -243,6 +249,7 @@ class SubmitJobToDeadlineDialog(QDialog):
         # Show host requirements only if requested by the constructor
         if self.show_host_requirements_tab:
             self._build_host_requirements_tab(host_requirements)
+        self.page_layout.addStretch(1)
 
         self.auth_status_box = DeadlineAuthenticationStatusWidget(self)
         self.auth_status_box.switch_profile_clicked.connect(self.on_switch_profile_clicked)
@@ -322,7 +329,9 @@ class SubmitJobToDeadlineDialog(QDialog):
                 )
             if farm_configured and queue_configured and not queue_valid:
                 issues.append(
-                    tr("Queue parameters are not valid. Check the Job settings tab for details.")
+                    tr(
+                        "Queue parameters are not valid. Check the queue environment settings for details."
+                    )
                 )
             if invalid_parameters:
                 issues.append(
@@ -354,7 +363,7 @@ class SubmitJobToDeadlineDialog(QDialog):
         self.shared_job_settings.refresh_queue_parameters()
 
     def _on_deadline_cloud_selection_changed(self):
-        """React to a farm/queue selection made on the Job settings tab.
+        """React to a farm/queue selection made in Job Properties.
 
         Only updates the Submit button state and reloads queue parameters; it does
         not re-list the resource combos (the controller has already cascaded their
@@ -373,9 +382,7 @@ class SubmitJobToDeadlineDialog(QDialog):
         super().keyPressEvent(event)
 
     def _build_shared_job_settings_tab(self, initial_job_settings, initial_shared_parameter_values):
-        self.shared_job_settings_tab = QScrollArea()
-        self.shared_job_settings_tab.setFrameShape(QFrame.NoFrame)
-        self.tabs.addTab(self.shared_job_settings_tab, tr("Job settings"))
+        self.shared_job_settings_tab = self.page_scroll
         self.shared_job_settings = SharedJobSettingsWidget(
             initial_settings=initial_job_settings,
             initial_shared_parameter_values=initial_shared_parameter_values,
@@ -383,8 +390,7 @@ class SubmitJobToDeadlineDialog(QDialog):
             parent=self,
         )
         self.shared_job_settings.parameter_changed.connect(self.on_shared_job_parameter_changed)
-        self.shared_job_settings_tab.setWidget(self.shared_job_settings)
-        self.shared_job_settings_tab.setWidgetResizable(True)
+        self.page_layout.addWidget(self.shared_job_settings)
         self.shared_job_settings.parameter_changed.connect(self.on_shared_job_parameter_changed)
         # When the user edits the farm/queue selectors on the tab, reload queue
         # parameters and refresh the Submit button enable state. This does NOT go
@@ -396,7 +402,7 @@ class SubmitJobToDeadlineDialog(QDialog):
         )
 
     def _build_job_settings_tab(self, job_setup_widget_type, initial_job_settings):
-        """Build the submitter's job-specific settings as a section of the Job settings tab."""
+        """Build the submitter's job-specific settings as a section of the page."""
         self.job_settings = job_setup_widget_type(
             initial_settings=initial_job_settings, parent=self
         )
@@ -408,32 +414,55 @@ class SubmitJobToDeadlineDialog(QDialog):
         job_settings_layout.setContentsMargins(0, 0, 0, 0)
         job_settings_layout.addWidget(self.job_settings)
         self.shared_job_settings.set_job_specific_settings_widget(self.job_settings_box)
-        # The job-specific settings share the Job settings tab's scroll area.
-        self.job_settings_tab = self.shared_job_settings_tab
+        # The job-specific settings share the page's scroll area.
+        self.job_settings_tab = self.page_scroll
         if hasattr(self.job_settings, "parameter_changed"):
             self.job_settings.parameter_changed.connect(self.on_job_template_parameter_changed)
         if hasattr(self.job_settings, "valid_parameters"):
             self.job_settings.valid_parameters.connect(self._set_submit_button_state)
 
+    def _add_collapsed_section(self, title: str, content: QWidget) -> ExpandableSection:
+        """Add a collapsed section to the bottom of the page, aligned with the sections above."""
+        section = ExpandableSection(title, parent=self.page)
+        section.set_header_style("font-weight: bold;")
+        section.set_content(content)
+        section.setContentsMargins(11, 4, 11, 4)
+        section.toggled.connect(self._fit_width_to_page)
+        self.page_layout.addWidget(section)
+        return section
+
+    def _fit_width_to_page(self, expanded: bool) -> None:
+        """Widen the dialog when an opened section needs more room than the window has.
+
+        The page scrolls vertically only; without this, a wide section would add a
+        horizontal scroll bar to the whole page.
+        """
+        if not expanded:
+            return
+        needed = (
+            self.page.minimumSizeHint().width()
+            + self.page_scroll.verticalScrollBar().sizeHint().width()
+            + self.lyt.contentsMargins().left()
+            + self.lyt.contentsMargins().right()
+        )
+        if self.width() < needed:
+            self.resize(needed, self.height())
+
     def _build_job_attachments_tab(
         self, auto_detected_attachments: AssetReferences, attachments: AssetReferences
     ):
-        self.job_attachments_tab = QScrollArea()
-        self.job_attachments_tab.setFrameShape(QFrame.NoFrame)
-        self.tabs.addTab(self.job_attachments_tab, tr("Job attachments"))
         self.job_attachments = JobAttachmentsWidget(
             auto_detected_attachments, attachments, parent=self
         )
-        self.job_attachments_tab.setWidget(self.job_attachments)
-        self.job_attachments_tab.setWidgetResizable(True)
+        self.job_attachments_tab = self._add_collapsed_section(
+            tr("Job attachments"), self.job_attachments
+        )
 
     def _build_host_requirements_tab(self, host_requirements: Optional[HostRequirements]):
         self.host_requirements = HostRequirementsWidget()
-        self.host_requirements_tab = QScrollArea()
-        self.host_requirements_tab.setFrameShape(QFrame.NoFrame)
-        self.tabs.addTab(self.host_requirements_tab, tr("Host requirements"))
-        self.host_requirements_tab.setWidget(self.host_requirements)
-        self.host_requirements_tab.setWidgetResizable(True)
+        self.host_requirements_tab = self._add_collapsed_section(
+            tr("Host requirements"), self.host_requirements
+        )
         if host_requirements:
             self.host_requirements.set_requirements(host_requirements)
 

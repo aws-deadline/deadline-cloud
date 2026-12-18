@@ -134,8 +134,22 @@ class SharedJobSettingsWidget(QWidget):  # pylint: disable=too-few-public-method
         self._sections_layout = layout
         self._job_specific_settings_index = layout.count()
 
+        # The farm and queue selectors show as rows in Job Properties, below Priority.
+        # DeadlineCloudSettingsWidget still owns their behavior; its own box stays hidden.
         self.deadline_cloud_settings_box = DeadlineCloudSettingsWidget(parent=self)
-        layout.addWidget(self.deadline_cloud_settings_box)
+        self.shared_job_properties_box.add_rows_after_priority(
+            [
+                (
+                    self.deadline_cloud_settings_box.farm_box_label,
+                    self.deadline_cloud_settings_box.farm_box,
+                ),
+                (
+                    self.deadline_cloud_settings_box.queue_box_label,
+                    self.deadline_cloud_settings_box.queue_box,
+                ),
+            ]
+        )
+        self.deadline_cloud_settings_box.hide()
 
         self.queue_parameters_box = OpenJDParametersWidget(
             async_loading_state="Loading Queue Environments...", parent=self
@@ -370,6 +384,8 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         priority_layout.addWidget(self.priority_box)
         priority_layout.addWidget(self.priority_level_label)
         self.layout.addRow(self.priority_box_label, priority_layout)
+        # Rows added with add_rows_after_priority go here.
+        self._next_row_after_priority = self.layout.rowCount()
 
         self.max_failed_tasks_count_box_label = QLabel(tr("Maximum failed tasks count"))
         self.max_failed_tasks_count_box_label.setToolTip(
@@ -430,6 +446,12 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         advanced_layout.addRow(self.max_worker_count_box_label, self.max_worker_count_layout)
         self.advanced_section.set_content(advanced_content)
         self.layout.addRow(self.advanced_section)
+
+    def add_rows_after_priority(self, rows: List[tuple[QWidget, QWidget]]) -> None:
+        """Insert (label, field) rows directly below Priority, in order."""
+        for label, field in rows:
+            self.layout.insertRow(self._next_row_after_priority, label, field)
+            self._next_row_after_priority += 1
 
     def _update_priority_level_label(self, value: int):
         self.priority_level_label.setText(_priority_level_name(value))
