@@ -374,19 +374,32 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         self.max_retries_per_task_box = QSpinBox(parent=self)
         self.max_retries_per_task_box.setRange(0, 2147483647)
 
-        self.max_worker_count_box_label = QLabel(tr("Maximum worker count"))
-        self.max_worker_count_box_label.setToolTip(tr("Maximum worker count of job."))
+        # Worker limit: a cap on how many workers run the job at once. Worded as a
+        # limit so a bigger number doesn't read as "faster".
+        self.max_worker_count_box_label = QLabel(tr("Worker limit"))
+        self.max_worker_count_box_label.setToolTip(
+            tr(
+                "Caps how many workers can run this job at once. "
+                "It doesn't add workers or make the job faster."
+            )
+        )
         self.max_worker_count_box = QSpinBox()
         self.max_worker_count_box.setRange(1, 2147483647)
-        self.unlimited_max_worker_count = HoverRadioButton(tr("No max worker count"))
-        self.limited_max_worker_count = HoverRadioButton(tr("Set max worker count"))
+        self.max_worker_count_box.setSuffix(" " + tr("workers"))
+        self.max_worker_count_box.setMinimumWidth(140)
+        self.max_worker_count_box.setMaximumWidth(180)
+        self.unlimited_max_worker_count = HoverRadioButton(tr("Use all available workers"))
+        self.limited_max_worker_count = HoverRadioButton(tr("Limit to"))
         self.limited_max_worker_count.toggled.connect(
             self.limited_max_worker_count_radio_button_toggled
         )
+        limited_row = QHBoxLayout()
+        limited_row.addWidget(self.limited_max_worker_count)
+        limited_row.addWidget(self.max_worker_count_box)
+        limited_row.addStretch(1)
         self.max_worker_count_layout = QVBoxLayout()
         self.max_worker_count_layout.addWidget(self.unlimited_max_worker_count)
-        self.max_worker_count_layout.addWidget(self.limited_max_worker_count)
-        self.max_worker_count_layout.addWidget(self.max_worker_count_box)
+        self.max_worker_count_layout.addLayout(limited_row)
 
         self.initial_status_box_label = QLabel(tr("Initial state"))
         self.initial_status_box = QComboBox(parent=self)
@@ -428,9 +441,9 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
 
     def limited_max_worker_count_radio_button_toggled(self, state):
         """
-        Enable the max worker count text box when limited max worker count radio button is enabled.
+        Enable the worker limit spin box when the "Limit to" radio button is selected.
         """
-        self.max_worker_count_box.setHidden(not state)
+        self.max_worker_count_box.setEnabled(state)
 
     def _has_compatible_attr(self, obj, attr_name, expected_type):
         """
@@ -471,7 +484,7 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         )
         self.unlimited_max_worker_count.setChecked(not has_limited_max_worker_count)
         self.limited_max_worker_count.setChecked(has_limited_max_worker_count)
-        self.max_worker_count_box.setHidden(not has_limited_max_worker_count)
+        self.max_worker_count_box.setEnabled(has_limited_max_worker_count)
         if has_limited_max_worker_count:
             self.max_worker_count_box.setValue(settings.max_worker_count)
         self._update_priority_level_label(self.priority_box.value())
@@ -497,11 +510,11 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
             if parameter["value"] == -1:
                 self.unlimited_max_worker_count.setChecked(True)
                 self.limited_max_worker_count.setChecked(False)
-                self.max_worker_count_box.setHidden(True)
+                self.max_worker_count_box.setEnabled(False)
             else:
                 self.unlimited_max_worker_count.setChecked(False)
                 self.limited_max_worker_count.setChecked(True)
-                self.max_worker_count_box.setHidden(False)
+                self.max_worker_count_box.setEnabled(True)
                 self.max_worker_count_box.setValue(parameter["value"])
         else:
             raise KeyError(parameter_name)
