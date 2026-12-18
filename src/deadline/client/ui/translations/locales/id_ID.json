@@ -182,5 +182,12 @@
   "Select directory": "Pilih direktori",
   "A required dependency is missing for the profile '{profile}'.": "A required dependency is missing for the profile '{profile}'.",
   "Missing Dependency": "Missing Dependency",
-  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}"
+  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}",
+  "Advanced settings": "Pengaturan lanjutan",
+  "Lowest": "Terendah",
+  "Low": "Rendah",
+  "Medium": "Sedang",
+  "High": "Tinggi",
+  "Highest": "Tertinggi",
+  "Higher priority jobs are scheduled before lower priority jobs in the same queue. Running tasks are not interrupted.": "Pekerjaan dengan prioritas lebih tinggi dijadwalkan sebelum pekerjaan dengan prioritas lebih rendah dalam antrean yang sama. Tugas yang sedang berjalan tidak diinterupsi."
 }

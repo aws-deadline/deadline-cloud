@@ -14,13 +14,16 @@ from qtpy.QtWidgets import (  # type: ignore
     QComboBox,
     QFormLayout,
     QGroupBox,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
+    QSlider,
     QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
+from .expandable_section import ExpandableSection
 from .radio_button_widget import HoverRadioButton
 
 from ...api._queue_parameters import (
@@ -38,6 +41,38 @@ from ._deadline_list_combo_boxes import (
 from .openjd_parameters_widget import OpenJDParametersWidget
 
 _logger = getLogger(__name__)
+
+
+# Job priority runs from 0 to 100 (default 50). The level name shown next to
+# the value: 0-19 Lowest, 20-39 Low, 40-60 Medium, 61-80 High, 81-100 Highest.
+def _priority_level_name(priority: int) -> str:
+    if priority < 20:
+        return tr("Lowest")
+    if priority < 40:
+        return tr("Low")
+    if priority <= 60:
+        return tr("Medium")
+    if priority <= 80:
+        return tr("High")
+    return tr("Highest")
+
+
+class _PrioritySlider(QSlider):
+    """A slider that ignores the scroll wheel unless it has keyboard focus.
+
+    Without this, scrolling the settings tab while the pointer passes over the
+    slider would silently change the job's priority.
+    """
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(Qt.Horizontal, parent)
+        self.setFocusPolicy(Qt.StrongFocus)
+
+    def wheelEvent(self, event):
+        if self.hasFocus():
+            super().wheelEvent(event)
+        else:
+            event.ignore()
 
 
 class SharedJobSettingsWidget(QWidget):  # pylint: disable=too-few-public-methods
@@ -290,15 +325,40 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         self.desc_edit.setMaxLength(2048)
         self.layout.addRow(self.desc_label, self.desc_edit)
 
+        # Priority: a slider (right = higher) kept in sync with a spin box for exact
+        # entry, plus a read-only level name so dragging shows what the value means.
         self.priority_box_label = QLabel(tr("Priority"))
+        self.priority_box_label.setToolTip(
+            tr(
+                "Higher priority jobs are scheduled before lower priority jobs in the same queue. "
+                "Running tasks are not interrupted."
+            )
+        )
+        self.priority_slider = _PrioritySlider(parent=self)
+        self.priority_slider.setRange(0, 100)
+        self.priority_slider.setPageStep(10)
+        self.priority_slider.setTickPosition(QSlider.TicksBelow)
+        self.priority_slider.setTickInterval(10)
         self.priority_box = QSpinBox(parent=self)
         self.priority_box.setRange(0, 100)
-        self.layout.addRow(self.priority_box_label, self.priority_box)
-
-        self.initial_status_box_label = QLabel(tr("Initial state"))
-        self.initial_status_box = QComboBox(parent=self)
-        self.initial_status_box.addItems(["READY", "SUSPENDED"])
-        self.layout.addRow(self.initial_status_box_label, self.initial_status_box)
+        self.priority_level_label = QLabel(parent=self)
+        # Fixed width so the slider doesn't shift as the level text changes length.
+        self.priority_level_label.setMinimumWidth(
+            max(
+                self.priority_level_label.fontMetrics().horizontalAdvance(
+                    _priority_level_name(value)
+                )
+                for value in (0, 20, 40, 61, 81)
+            )
+        )
+        self.priority_slider.valueChanged.connect(self.priority_box.setValue)
+        self.priority_box.valueChanged.connect(self.priority_slider.setValue)
+        self.priority_box.valueChanged.connect(self._update_priority_level_label)
+        priority_layout = QHBoxLayout()
+        priority_layout.addWidget(self.priority_slider, stretch=1)
+        priority_layout.addWidget(self.priority_box)
+        priority_layout.addWidget(self.priority_level_label)
+        self.layout.addRow(self.priority_box_label, priority_layout)
 
         self.max_failed_tasks_count_box_label = QLabel(tr("Maximum failed tasks count"))
         self.max_failed_tasks_count_box_label.setToolTip(
@@ -329,7 +389,33 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         self.max_worker_count_layout.addWidget(self.unlimited_max_worker_count)
         self.max_worker_count_layout.addWidget(self.limited_max_worker_count)
         self.max_worker_count_layout.addWidget(self.max_worker_count_box)
-        self.layout.addRow(self.max_worker_count_box_label, self.max_worker_count_layout)
+
+        self.initial_status_box_label = QLabel(tr("Initial state"))
+        self.initial_status_box = QComboBox(parent=self)
+        self.initial_status_box.addItems(["READY", "SUSPENDED"])
+
+        # Settings most artists don't need to change are collapsed by default. The
+        # section opens on its own when a value differs from the default, so a
+        # non-default setting is never hidden from the user.
+        self.advanced_section = ExpandableSection(tr("Advanced settings"), parent=self)
+        advanced_content = QWidget()
+        advanced_layout = QFormLayout(advanced_content)
+        advanced_layout.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        advanced_layout.addRow(self.initial_status_box_label, self.initial_status_box)
+        advanced_layout.addRow(self.max_worker_count_box_label, self.max_worker_count_layout)
+        self.advanced_section.set_content(advanced_content)
+        self.layout.addRow(self.advanced_section)
+
+    def _update_priority_level_label(self, value: int):
+        self.priority_level_label.setText(_priority_level_name(value))
+
+    def _expand_advanced_if_non_default(self):
+        """Open the Advanced settings section if any setting in it isn't the default."""
+        if (
+            self.initial_status_box.currentText() != "READY"
+            or self.limited_max_worker_count.isChecked()
+        ):
+            self.advanced_section.set_expanded(True)
 
     def limited_max_worker_count_radio_button_toggled(self, state):
         """
@@ -379,6 +465,8 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         self.max_worker_count_box.setHidden(not has_limited_max_worker_count)
         if has_limited_max_worker_count:
             self.max_worker_count_box.setValue(settings.max_worker_count)
+        self._update_priority_level_label(self.priority_box.value())
+        self._expand_advanced_if_non_default()
 
     def set_parameter_value(self, parameter: dict[str, Any]):
         """
@@ -408,6 +496,7 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
                 self.max_worker_count_box.setValue(parameter["value"])
         else:
             raise KeyError(parameter_name)
+        self._expand_advanced_if_non_default()
 
     def get_parameters(self):
         """

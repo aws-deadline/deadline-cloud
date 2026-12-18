@@ -182,5 +182,12 @@
   "Select directory": "Seleziona directory",
   "A required dependency is missing for the profile '{profile}'.": "A required dependency is missing for the profile '{profile}'.",
   "Missing Dependency": "Missing Dependency",
-  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}"
+  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}",
+  "Advanced settings": "Impostazioni avanzate",
+  "Lowest": "Minima",
+  "Low": "Bassa",
+  "Medium": "Media",
+  "High": "Alta",
+  "Highest": "Massima",
+  "Higher priority jobs are scheduled before lower priority jobs in the same queue. Running tasks are not interrupted.": "I job con priorità più alta vengono pianificati prima di quelli con priorità più bassa nella stessa coda. Le attività in esecuzione non vengono interrotte."
 }

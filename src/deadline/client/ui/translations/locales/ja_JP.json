@@ -182,5 +182,12 @@
   "Select directory": "ディレクトリを選択",
   "A required dependency is missing for the profile '{profile}'.": "A required dependency is missing for the profile '{profile}'.",
   "Missing Dependency": "Missing Dependency",
-  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}"
+  "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}": "There is a missing dependency issue with the profile '{profile}'.\n\n{remediation}",
+  "Advanced settings": "詳細設定",
+  "Lowest": "最低",
+  "Low": "低",
+  "Medium": "中",
+  "High": "高",
+  "Highest": "最高",
+  "Higher priority jobs are scheduled before lower priority jobs in the same queue. Running tasks are not interrupted.": "同じキュー内では、優先度の高いジョブが優先度の低いジョブより先にスケジュールされます。実行中のタスクは中断されません。"
 }
