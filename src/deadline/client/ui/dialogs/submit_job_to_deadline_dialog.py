@@ -88,9 +88,10 @@ class OnCreateJobBundleCallback(Protocol):
 # a property so group boxes created inside it later (for example custom host
 # requirement cards) keep their frames.
 _FRAMELESS_GROUP_BOX_QSS = (
-    'QGroupBox[deadlineFrameless="true"] { border: none; margin-top: 1.4em; padding-top: 0px; }'
-    'QGroupBox[deadlineFrameless="true"]::title { subcontrol-origin: margin;'
+    'QGroupBox[deadlineFrameless="titled"] { border: none; margin-top: 1.4em; padding-top: 0px; }'
+    'QGroupBox[deadlineFrameless="titled"]::title { subcontrol-origin: margin;'
     " subcontrol-position: top left; left: 0px; padding: 0px; }"
+    'QGroupBox[deadlineFrameless="untitled"] { border: none; margin: 0px; padding: 0px; }'
 )
 
 
@@ -442,10 +443,19 @@ class SubmitJobToDeadlineDialog(QDialog):
         draws_flat_frames = self.style().objectName().lower() != "macos"
         for group in content.findChildren(QGroupBox):
             group.setFlat(True)
+            untitled = not group.title()
+            if untitled:
+                # An untitled box only groups its rows; without a frame its margins
+                # read as stray indent and padding, so its rows sit flush with the
+                # titles of the groups around it.
+                # QWidget.layout(): some widgets shadow layout() with a layout attribute.
+                group_layout = QWidget.layout(group)
+                if group_layout is not None:
+                    group_layout.setContentsMargins(0, 0, 0, 0)
             if draws_flat_frames:
-                group.setProperty("deadlineFrameless", True)
+                group.setProperty("deadlineFrameless", "untitled" if untitled else "titled")
                 group.setStyleSheet(_FRAMELESS_GROUP_BOX_QSS)
-        content_layout = content.layout()
+        content_layout = QWidget.layout(content)
         if content_layout is not None:
             content_layout.setContentsMargins(0, 0, 0, 0)
         container = QGroupBox()
