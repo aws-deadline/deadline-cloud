@@ -189,6 +189,5 @@
   "Worker limit": "작업자 제한",
   "Caps how many workers can run this job at once. It doesn't add workers or make the job faster.": "이 작업을 동시에 실행할 수 있는 작업자 수를 제한합니다. 작업자를 추가하거나 작업 속도를 높이지 않습니다.",
   "Use all available workers": "사용 가능한 모든 작업자 사용",
-  "Limit to": "제한",
-  "workers": "작업자"
+  "Limit workers to": "작업자 수 제한:"
 }

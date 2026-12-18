@@ -189,6 +189,5 @@
   "Worker limit": "ワーカー数の上限",
   "Caps how many workers can run this job at once. It doesn't add workers or make the job faster.": "このジョブを同時に実行できるワーカーの数を制限します。ワーカーが追加されたり、ジョブが速くなったりすることはありません。",
   "Use all available workers": "使用可能なすべてのワーカーを使用",
-  "Limit to": "上限",
-  "workers": "ワーカー"
+  "Limit workers to": "ワーカー数の上限:"
 }

@@ -189,6 +189,5 @@
   "Worker limit": "Worker-Limit",
   "Caps how many workers can run this job at once. It doesn't add workers or make the job faster.": "Begrenzt, wie viele Worker diesen Job gleichzeitig ausführen können. Es werden keine Worker hinzugefügt und der Job wird nicht schneller.",
   "Use all available workers": "Alle verfügbaren Worker verwenden",
-  "Limit to": "Begrenzen auf",
-  "workers": "Worker"
+  "Limit workers to": "Worker begrenzen auf"
 }

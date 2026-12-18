@@ -189,6 +189,5 @@
   "Worker limit": "工作者數量上限",
   "Caps how many workers can run this job at once. It doesn't add workers or make the job faster.": "限制可同時執行此工作的工作者數量。不會增加工作者，也不會讓工作更快。",
   "Use all available workers": "使用所有可用的工作者",
-  "Limit to": "限制為",
-  "workers": "個工作者"
+  "Limit workers to": "將工作者數量限制為"
 }

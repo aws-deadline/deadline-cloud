@@ -385,11 +385,10 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         )
         self.max_worker_count_box = QSpinBox()
         self.max_worker_count_box.setRange(1, 2147483647)
-        self.max_worker_count_box.setSuffix(" " + tr("workers"))
-        self.max_worker_count_box.setMinimumWidth(140)
-        self.max_worker_count_box.setMaximumWidth(180)
+        self.max_worker_count_box.setMinimumWidth(80)
+        self.max_worker_count_box.setMaximumWidth(120)
         self.unlimited_max_worker_count = HoverRadioButton(tr("Use all available workers"))
-        self.limited_max_worker_count = HoverRadioButton(tr("Limit to"))
+        self.limited_max_worker_count = HoverRadioButton(tr("Limit workers to"))
         self.limited_max_worker_count.toggled.connect(
             self.limited_max_worker_count_radio_button_toggled
         )
@@ -441,7 +440,7 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
 
     def limited_max_worker_count_radio_button_toggled(self, state):
         """
-        Enable the worker limit spin box when the "Limit to" radio button is selected.
+        Enable the worker limit spin box when the "Limit workers to" radio button is selected.
         """
         self.max_worker_count_box.setEnabled(state)
 
