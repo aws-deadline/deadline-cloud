@@ -538,7 +538,7 @@ def test_missing_get_task_permission_fails_the_run(env):
 
     assert result.exit_code != 0, result.output
     assert "deadline:GetTask" in result.output, result.output
-    assert "BatchGetTask: task error" in result.output, result.output
+    assert "BatchGetTask operation: task error" in result.output, result.output
     assert env.downloaded == []
     assert env.checkpoint_text() == checkpoint_before
     assert env.failed_jobs() == {}
@@ -566,6 +566,28 @@ def test_batch_get_task_access_denied_fails_the_run_with_the_service_message(env
     assert "explicit deny in a policy" in result.output, result.output
     assert "Traceback" not in result.output, result.output
     assert env.downloaded == []
+
+
+def test_batch_get_task_call_throttled_after_retries_fails_the_run(env):
+    """A whole BatchGetTask call that is still throttled after botocore's retries fails the run,
+    instead of holding every session and counting every job toward the retry cap."""
+    env.set_job(JOB_A, {"SUCCEEDED": 1}, ended_at=T0 - timedelta(minutes=8))
+    env.sessions[JOB_A] = [_Session(SESSION_1, [_Action(0, _task(1))])]
+
+    def throttled(identifiers):
+        raise ClientError(
+            {"Error": {"Code": "ThrottlingException", "Message": "rate exceeded"}},
+            "BatchGetTask",
+        )
+
+    env._batch_get_task = throttled  # type: ignore[method-assign]
+
+    result = env.run(T0)
+
+    assert result.exit_code != 0, result.output
+    assert "rate exceeded" in result.output, result.output
+    assert env.downloaded == []
+    assert env.failed_jobs() == {}
 
 
 def test_unreadable_task_status_on_an_ended_job_is_retried(env):

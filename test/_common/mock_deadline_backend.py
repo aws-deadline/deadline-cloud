@@ -1035,6 +1035,25 @@ class MockDeadlineBackend:
                 )
         return {items_field: items, "errors": errors}
 
+    @route("PATCH", "/batch-update-task", "BatchUpdateTask")
+    def batch_update_task(self, *, tasks: list[dict], **kwargs) -> dict:
+        self._validate("BatchUpdateTask", {"tasks": tasks})
+        errors: list[dict] = []
+        for task in tasks:
+            ids = {k: task[k] for k in ("farmId", "queueId", "jobId", "stepId", "taskId")}
+            key = tuple(ids.values())
+            if key not in self.tasks:
+                errors.append(
+                    {
+                        **ids,
+                        "code": "ResourceNotFoundException",
+                        "message": f"Resource of type task with id {task['taskId']} does not exist.",
+                    }
+                )
+            elif task.get("targetRunStatus"):
+                self.tasks[key] = {**self.tasks[key], "runStatus": task["targetRunStatus"]}
+        return {"errors": errors}
+
     @route("POST", "/batch-get-step", "BatchGetStep")
     def batch_get_step(self, *, identifiers: list[dict]) -> dict:
         return self._batch_get(
@@ -1112,6 +1131,7 @@ class MockDeadlineBackend:
         deadline_mock.search_jobs.side_effect = self.search_jobs
         deadline_mock.batch_get_step.side_effect = self.batch_get_step
         deadline_mock.batch_get_task.side_effect = self.batch_get_task
+        deadline_mock.batch_update_task.side_effect = self.batch_update_task
         deadline_mock.create_fleet.side_effect = self.create_fleet
         deadline_mock.get_fleet.side_effect = self.get_fleet
         deadline_mock.list_fleets.side_effect = self.list_fleets
