@@ -9,8 +9,9 @@ from __future__ import annotations
 from logging import getLogger
 from typing import Any, Dict, List, Optional
 
-from qtpy.QtCore import Qt, Signal  # type: ignore
+from qtpy.QtCore import QEvent, QObject, Qt, Signal  # type: ignore
 from qtpy.QtWidgets import (  # type: ignore
+    QApplication,
     QComboBox,
     QFormLayout,
     QGroupBox,
@@ -46,6 +47,11 @@ _logger = getLogger(__name__)
 # Job priority runs from 0 to 100 (default 50). The level name shown next to
 # the value: 0-19 Lowest, 20-39 Low, 40-60 Medium (50 shows Default),
 # 61-80 High, 81-100 Highest.
+def _is_default_setting(value: int, setting_name: str) -> bool:
+    defaults = {get_setting(setting_name), config_file.get_setting_default(setting_name)}
+    return str(value) in defaults
+
+
 def _priority_level_name(priority: int) -> str:
     if priority == 50:
         return tr("Default")
@@ -60,22 +66,28 @@ def _priority_level_name(priority: int) -> str:
     return tr("Highest")
 
 
-class _PrioritySlider(QSlider):
-    """A slider that ignores the scroll wheel unless it has keyboard focus.
+class _UnfocusedWheelPassThrough(QObject):
+    """Event filter: a control only takes scroll-wheel input once it has focus.
 
-    Without this, scrolling the submitter page while the pointer passes over the
-    slider would silently change the job's priority.
+    Without focus, the wheel event goes to the control's parent instead, so
+    scrolling the submitter page while the pointer passes over a slider, spin box,
+    or combo box scrolls the page rather than silently changing the value.
     """
 
-    def __init__(self, parent: Optional[QWidget] = None):
-        super().__init__(Qt.Horizontal, parent)
-        self.setFocusPolicy(Qt.StrongFocus)
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Wheel and isinstance(watched, QWidget) and not watched.hasFocus():
+            parent = watched.parentWidget()
+            if parent is not None:
+                QApplication.sendEvent(parent, event)
+            return True
+        return super().eventFilter(watched, event)
 
-    def wheelEvent(self, event):
-        if self.hasFocus():
-            super().wheelEvent(event)
-        else:
-            event.ignore()
+
+def _guard_wheel(guard: QObject, *controls: QWidget) -> None:
+    """Make each control take wheel input only after it is clicked or tabbed into."""
+    for control in controls:
+        control.setFocusPolicy(Qt.StrongFocus)
+        control.installEventFilter(guard)
 
 
 class SharedJobSettingsWidget(QWidget):  # pylint: disable=too-few-public-methods
@@ -150,6 +162,13 @@ class SharedJobSettingsWidget(QWidget):  # pylint: disable=too-few-public-method
             ]
         )
         self.deadline_cloud_settings_box.hide()
+        # The farm/queue selectors sit near the top of a long scrolling page, and a
+        # wheel-driven change persists a new default farm/queue.
+        _guard_wheel(
+            self.shared_job_properties_box._wheel_guard,
+            self.deadline_cloud_settings_box.farm_box.box,
+            self.deadline_cloud_settings_box.queue_box.box,
+        )
 
         self.queue_parameters_box = OpenJDParametersWidget(
             async_loading_state="Loading Queue Environments...", parent=self
@@ -359,13 +378,15 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
                 "Running tasks are not interrupted."
             )
         )
-        self.priority_slider = _PrioritySlider(parent=self)
+        self.priority_slider = QSlider(Qt.Horizontal, parent=self)
         self.priority_slider.setRange(0, 100)
         self.priority_slider.setPageStep(10)
         self.priority_slider.setTickPosition(QSlider.TicksBelow)
         self.priority_slider.setTickInterval(10)
         self.priority_box = QSpinBox(parent=self)
         self.priority_box.setRange(0, 100)
+        self._wheel_guard = _UnfocusedWheelPassThrough(self)
+        _guard_wheel(self._wheel_guard, self.priority_slider, self.priority_box)
         self.priority_level_label = QLabel(parent=self)
         # Fixed width so the slider doesn't shift as the level text changes length.
         self.priority_level_label.setMinimumWidth(
@@ -466,15 +487,19 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
     def _expand_additional_properties_if_non_default(self):
         """Open the Additional job properties section if any setting in it isn't the default.
 
-        The failed-task and retry defaults are the workstation's configured settings.
+        A failed-task or retry value counts as default if it matches either the
+        workstation's configured setting or the built-in default, since submitters
+        often hard-code the built-in value.
         """
         if (
             self.initial_status_box.currentText() != "READY"
             or self.limited_max_worker_count.isChecked()
-            or self.max_failed_tasks_count_box.value()
-            != int(get_setting("settings.max_failed_tasks_count"))
-            or self.max_retries_per_task_box.value()
-            != int(get_setting("settings.max_retries_per_task"))
+            or not _is_default_setting(
+                self.max_failed_tasks_count_box.value(), "settings.max_failed_tasks_count"
+            )
+            or not _is_default_setting(
+                self.max_retries_per_task_box.value(), "settings.max_retries_per_task"
+            )
         ):
             self.additional_properties_section.set_expanded(True)
 

@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 import pytest
 
-from qtpy.QtCore import QPoint, QPointF, Qt  # type: ignore[attr-defined]
+from qtpy.QtCore import QEvent, QObject, QPoint, QPointF, Qt  # type: ignore[attr-defined]
 from qtpy.QtGui import QWheelEvent  # type: ignore[attr-defined]
-from qtpy.QtWidgets import QLabel, QLineEdit
+from qtpy.QtWidgets import QApplication, QLabel, QLineEdit
 
 from deadline.client.ui.widgets.shared_job_settings_tab import (
     SharedJobPropertiesWidget,
@@ -412,15 +412,32 @@ class TestPrioritySlider:
             Qt.ScrollPhase.NoScrollPhase,
             False,
         )
-        widget.wheelEvent(event)
+        QApplication.sendEvent(widget, event)
         return event
 
-    def test_wheel_ignored_without_focus(self, widget):
-        """Scrolling over an unfocused slider doesn't change priority and passes the event on."""
-        widget.priority_slider.clearFocus()
-        event = self._wheel_up(widget.priority_slider)
+    @pytest.mark.parametrize("control", ["priority_slider", "priority_box"])
+    def test_wheel_ignored_without_focus(self, widget, control):
+        """Scrolling over an unfocused priority control doesn't change priority."""
+        target = getattr(widget, control)
+        target.clearFocus()
+        self._wheel_up(target)
         assert widget.priority_box.value() == 50
-        assert not event.isAccepted()
+
+    def test_unfocused_wheel_goes_to_parent(self, qtbot, widget):
+        """The wheel event is passed to the parent, so the page can still scroll."""
+        received = []
+
+        class Recorder(QObject):
+            def eventFilter(self, watched, event):
+                if event.type() == QEvent.Type.Wheel:
+                    received.append(watched)
+                return False
+
+        recorder = Recorder()
+        parent = widget.priority_slider.parentWidget()
+        parent.installEventFilter(recorder)
+        self._wheel_up(widget.priority_slider)
+        assert parent in received
 
     def test_wheel_changes_value_with_focus(self, qtbot, widget):
         widget.show()
@@ -506,3 +523,28 @@ class TestAddRowsAfterPriority:
         priority_row = row_of(widget.priority_box_label)
         assert row_of(first) == priority_row + 1
         assert row_of(second) == priority_row + 2
+
+
+class TestAdditionalPropertiesDefaults:
+    def test_builtin_default_counts_as_default(self, qtbot, mock_config):
+        """A studio config of 10 failed tasks doesn't flag a submitter's hard-coded 20."""
+        mock_config.side_effect = lambda name: {
+            "settings.max_failed_tasks_count": "10",
+            "settings.max_retries_per_task": "2",
+        }.get(name, "")
+        w = SharedJobPropertiesWidget(
+            initial_settings=MockSettings(max_failed_tasks_count=20, max_retries_per_task=5)
+        )
+        qtbot.addWidget(w)
+        assert not w.additional_properties_section.is_expanded()
+
+    def test_configured_default_counts_as_default(self, qtbot, mock_config):
+        mock_config.side_effect = lambda name: {
+            "settings.max_failed_tasks_count": "10",
+            "settings.max_retries_per_task": "2",
+        }.get(name, "")
+        w = SharedJobPropertiesWidget(
+            initial_settings=MockSettings(max_failed_tasks_count=10, max_retries_per_task=2)
+        )
+        qtbot.addWidget(w)
+        assert not w.additional_properties_section.is_expanded()

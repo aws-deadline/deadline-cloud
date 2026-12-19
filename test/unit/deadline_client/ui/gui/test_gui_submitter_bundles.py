@@ -115,8 +115,9 @@ class TestGuiSubmitterBundles:
         assert submitter_dialog.isVisible()
         assert submitter_dialog.windowTitle() == "Submit to AWS Deadline Cloud"
 
-        # One scrolling page, no tabs.
-        assert not hasattr(submitter_dialog, "tabs")
+        # One scrolling page, no tabs. dialog.tabs is only a compatibility stand-in
+        # that holds sections submitters add with addTab.
+        assert submitter_dialog.tabs.count() == 0
         page = submitter_dialog.page
         assert page.isAncestorOf(submitter_dialog.shared_job_settings)
         assert page.isAncestorOf(submitter_dialog.job_settings)
@@ -1169,11 +1170,12 @@ class TestSinglePageLayout:
             == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
 
-    def test_expanding_a_wide_section_widens_the_dialog(self, submitter_dialog):
+    def test_expanding_a_wide_section_widens_the_dialog(self, qtbot, submitter_dialog):
         submitter_dialog.resize(420, submitter_dialog.height())
         submitter_dialog.job_attachments_tab.set_expanded(True)
-        QApplication.processEvents()
-        assert submitter_dialog.width() >= submitter_dialog.page.minimumSizeHint().width()
+        qtbot.waitUntil(
+            lambda: submitter_dialog.width() >= submitter_dialog.page.minimumSizeHint().width()
+        )
 
     def test_collapsing_does_not_resize(self, submitter_dialog):
         submitter_dialog.job_attachments_tab.set_expanded(True)
@@ -1298,3 +1300,121 @@ class TestJobSettingsPlaceholder:
             )
             qtbot.addWidget(dialog)
             assert not dialog.job_settings_placeholder.isVisibleTo(dialog)
+
+
+class TestSubmitterAddedSections:
+    """Submitters can add their own sections, including through the old tabs API."""
+
+    def test_add_section_goes_last_above_the_stretch(self, submitter_dialog):
+        from qtpy.QtWidgets import QSpacerItem
+
+        extra = QLabel("extra settings")
+        section = submitter_dialog.add_section("Renderer export", extra)
+        layout = submitter_dialog.page_layout
+        assert not section.is_expanded()
+        assert layout.indexOf(section) == layout.count() - 2
+        assert isinstance(layout.itemAt(layout.count() - 1), QSpacerItem)
+        assert section.isAncestorOf(extra)
+
+    def test_tabs_add_tab_adds_a_collapsed_section(self, submitter_dialog):
+        """Submitters that called dialog.tabs.addTab(widget, label) keep their settings."""
+        assert hasattr(submitter_dialog, "tabs")
+        widget = QLabel("V-Ray settings")
+        index = submitter_dialog.tabs.addTab(widget, "V-Ray Export")
+
+        tabs = submitter_dialog.tabs
+        assert tabs.count() == 1
+        assert tabs.tabText(index) == "V-Ray Export"
+        assert tabs.widget(index) is widget
+        assert tabs.indexOf(widget) == index
+        assert submitter_dialog.page.isAncestorOf(widget)
+
+        section = submitter_dialog.page_layout.itemAt(
+            submitter_dialog.page_layout.count() - 2
+        ).widget()
+        assert isinstance(section, ExpandableSection)
+        assert not section.is_expanded()
+        tabs.setCurrentWidget(widget)
+        assert section.is_expanded()
+
+
+class TestReviewFollowUps:
+    def test_farm_and_queue_ignore_unfocused_wheel(self, submitter_dialog):
+        cloud = submitter_dialog.shared_job_settings.deadline_cloud_settings_box
+        for combo in (cloud.farm_box.box, cloud.queue_box.box):
+            assert combo.focusPolicy() == Qt.FocusPolicy.StrongFocus
+            combo.addItem("A", "a")
+            combo.addItem("B", "b")
+            combo.setCurrentIndex(0)
+            combo.clearFocus()
+            from qtpy.QtCore import QPoint, QPointF
+            from qtpy.QtGui import QWheelEvent
+
+            event = QWheelEvent(
+                QPointF(5, 5),
+                QPointF(combo.mapToGlobal(QPoint(5, 5))),
+                QPoint(0, 0),
+                QPoint(0, -120),
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+                Qt.ScrollPhase.NoScrollPhase,
+                False,
+            )
+            QApplication.sendEvent(combo, event)
+            assert combo.currentIndex() == 0
+
+    def test_label_only_job_settings_are_not_replaced_by_placeholder(self, qtbot, mock_auth_status):
+        from qtpy.QtWidgets import QVBoxLayout
+
+        class ReadOnly(MockJobSettingsWidget):
+            def __init__(self, initial_settings=None, parent=None):
+                super().__init__(initial_settings, parent)
+                QVBoxLayout(self).addWidget(QLabel("Scene: /shots/010.ma"))
+
+        with (
+            patch(
+                "deadline.client.ui.widgets.deadline_authentication_status_widget"
+                ".DeadlineAuthenticationStatus.getInstance",
+                return_value=mock_auth_status,
+            ),
+            patch(
+                "deadline.client.ui.dialogs.submit_job_to_deadline_dialog"
+                ".DeadlineAuthenticationStatus.getInstance",
+                return_value=mock_auth_status,
+            ),
+        ):
+            dialog = SubmitJobToDeadlineDialog(
+                job_setup_widget_type=ReadOnly,
+                initial_job_settings=JobBundleSettings(
+                    input_job_bundle_dir=SIMPLE_UI_WITH_JA, name="Test"
+                ),
+                initial_shared_parameter_values={},
+                auto_detected_attachments=AssetReferences(),
+                attachments=AssetReferences(),
+                on_create_job_bundle_callback=MagicMock(),
+            )
+            qtbot.addWidget(dialog)
+            assert not dialog.job_settings_placeholder.isVisibleTo(dialog)
+
+    def test_minimum_width_tracks_open_sections(self, qtbot, submitter_dialog):
+        """The dialog can't be shrunk below what an open section needs, then relaxes."""
+        section = submitter_dialog.job_attachments_tab
+        section.set_expanded(True)
+        qtbot.waitUntil(lambda: submitter_dialog.minimumWidth() > 400)
+        page_min = submitter_dialog.page.minimumSizeHint().width()
+        assert submitter_dialog.minimumWidth() >= page_min
+        submitter_dialog.resize(300, submitter_dialog.height())
+        assert submitter_dialog.width() >= page_min
+
+        section.set_expanded(False)
+        qtbot.waitUntil(lambda: submitter_dialog.minimumWidth() < page_min)
+
+    def test_qt5_mac_style_name_counts_as_macos(self):
+        from deadline.client.ui.dialogs.submit_job_to_deadline_dialog import _MACOS_STYLE_NAMES
+
+        assert {"macos", "macintosh"} <= _MACOS_STYLE_NAMES
+
+    def test_shared_parameter_change_handled_once(self, submitter_dialog):
+        submitter_dialog.job_settings.set_parameter_value = MagicMock()
+        submitter_dialog.shared_job_settings.parameter_changed.emit({"name": "X", "value": 1})
+        submitter_dialog.job_settings.set_parameter_value.assert_called_once()
