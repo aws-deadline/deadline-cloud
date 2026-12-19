@@ -20,7 +20,7 @@ from ...config import config_file
 from ...exceptions import DeadlineOperationError
 from .._common import _apply_cli_options_to_config, _cli_object_repr, _handle_error
 from .._main import ContextTrackingCommand
-from ...api._batch import deadline_batch, error_code, gather_batch_results
+from ...api import deadline_batch, error_code, error_message, gather_batch_results
 
 
 @click.command(name="trace-schedule", cls=ContextTrackingCommand)
@@ -177,8 +177,7 @@ def _results_or_warn(resource_type: str, futures: dict) -> dict:
             err=True,
         )
         for error in list(errors.values())[:5]:
-            message = getattr(error, "response", {}).get("Error", {}).get("Message", "")
-            click.echo(f"  {error_code(error)}: {message}", err=True)
+            click.echo(f"  {error_code(error)}: {error_message(error)}", err=True)
         if len(errors) > 5:
             click.echo(f"  ... and {len(errors) - 5} more.", err=True)
     return results

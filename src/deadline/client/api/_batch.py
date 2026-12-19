@@ -5,24 +5,26 @@
 
 from __future__ import annotations
 
+import copy
 import time
 from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Hashable, Iterator, Mapping, Optional, TypeVar
 
 from botocore.exceptions import BotoCoreError, ClientError
+from botocore.model import ServiceModel
+from botocore.validate import ParamValidationDecorator, validate_parameters
 from typing_extensions import Self
 
 _MAX_BATCH_SIZE = 100
 _TRANSIENT_CODES = frozenset({"InternalServerErrorException", "ThrottlingException"})
 _MAX_LISTED_ERRORS = 10
 
-# Error code for an item that is in neither the items nor the errors of a response.
 MISSING_FROM_RESPONSE = "MissingFromResponse"
+"""Error code for an item that is in neither the items nor the errors of a batch response."""
 
 
 def _backoff_seconds(attempt: int) -> float:
-    # 0.5, 1.0, 2.0, ...
     return 0.5 * (2**attempt)
 
 
@@ -108,7 +110,10 @@ _UPDATE_TASK = _Operation(
 
 
 class BatchCancelledError(Exception):
-    """The request was never sent, because its ``deadline_batch`` block raised."""
+    """The request didn't complete, because its ``deadline_batch`` block raised.
+
+    A request that was in flight when the block was interrupted, for example by Ctrl-C, may
+    have been applied."""
 
 
 class BatchErrors(Exception):
@@ -208,6 +213,28 @@ def error_code(error: BaseException) -> str:
     return type(error).__name__
 
 
+def error_message(error: BaseException) -> str:
+    """The error message of a ``ClientError``, or ``str(error)`` for any other error."""
+    if isinstance(error, ClientError):
+        return error.response.get("Error", {}).get("Message", "")
+    return str(error)
+
+
+def _copy_error(error: BaseException) -> BaseException:
+    """A copy of ``error`` of the same class, so futures that share a call failure don't share
+    one instance."""
+    try:
+        if isinstance(error, ClientError):
+            # copy.copy would give a plain ClientError, because ClientError.__reduce__ names the
+            # base class rather than the modeled subclass.
+            copied: BaseException = type(error)(error.response, error.operation_name)
+        else:
+            copied = copy.copy(error)
+    except Exception:
+        return error
+    return copied.with_traceback(error.__traceback__)
+
+
 def _chunks(items: list, size: int) -> Iterator[list]:
     for i in range(0, len(items), size):
         yield items[i : i + size]
@@ -217,7 +244,7 @@ class DeadlineBatch:
     """Queues Deadline Cloud requests and sends them through the batch APIs.
 
     Create one with [deadline_batch][deadline.client.api.deadline_batch], which describes the
-    contract.
+    contract. Constructing this class directly isn't supported.
     """
 
     def __init__(
@@ -299,12 +326,15 @@ class DeadlineBatch:
             _GET_WORKER, {"farmId": self._farm_id, "fleetId": fleet_id, "workerId": worker_id}
         )
 
-    # Updates. Fields use the API's names, for example ``targetRunStatus="PENDING"``.
+    # Updates. Fields use the API's names, for example ``targetRunStatus="PENDING"``, and can't
+    # include id fields.
 
     def update_job(self, job_id: str, **fields: Any) -> BatchFuture:
+        _check_no_id_fields(_UPDATE_JOB, fields)
         return self._queue(_UPDATE_JOB, {**self._queue_ids(), "jobId": job_id, **fields})
 
     def update_task(self, job_id: str, step_id: str, task_id: str, **fields: Any) -> BatchFuture:
+        _check_no_id_fields(_UPDATE_TASK, fields)
         return self._queue(
             _UPDATE_TASK,
             {
@@ -324,6 +354,7 @@ class DeadlineBatch:
     def _queue(self, operation: _Operation, request: dict[str, Any]) -> BatchFuture:
         if self._state != "open":
             raise RuntimeError("Requests can only be queued inside the deadline_batch block.")
+        self._validate(operation, request)
         future = BatchFuture(self, operation, request)
         pending = self._pending.setdefault(operation, {})
         existing = pending.get(future._key)
@@ -341,6 +372,19 @@ class DeadlineBatch:
             self._send(operation)
         return future
 
+    def _validate(self, operation: _Operation, request: dict[str, Any]) -> None:
+        """Raises botocore's ``ParamValidationError`` for a bad request, as the single-item call
+        would, so it doesn't fail every other request in its batch call."""
+        # botocore wraps the serializer in ParamValidationDecorator only when the client's
+        # parameter_validation setting is on, and doesn't record the setting anywhere else.
+        if not isinstance(getattr(self._deadline, "_serializer", None), ParamValidationDecorator):
+            return
+        service_model = getattr(getattr(self._deadline, "meta", None), "service_model", None)
+        if not isinstance(service_model, ServiceModel):
+            return
+        input_shape = service_model.operation_model(operation.api_name).input_shape
+        validate_parameters({operation.request_field: [request]}, input_shape)
+
     def _send_all(self) -> None:
         for operation in list(self._pending):
             self._send(operation)
@@ -354,7 +398,11 @@ class DeadlineBatch:
         except BaseException:
             for future in futures:
                 if not future._done:
-                    future._finish(error=BatchCancelledError(f"{future} was interrupted."))
+                    future._finish(
+                        error=BatchCancelledError(
+                            f"{future} was interrupted and may have been applied."
+                        )
+                    )
             raise
 
     def _send_with_retries(self, operation: _Operation, futures: list[BatchFuture]) -> None:
@@ -383,7 +431,7 @@ class DeadlineBatch:
             )
         except (ClientError, BotoCoreError) as e:
             for future in chunk:
-                future._finish(error=e)
+                future._finish(error=_copy_error(e))
                 future._call_failed = True
             return []
 
@@ -437,6 +485,15 @@ class DeadlineBatch:
         self._updates = []
 
 
+def _check_no_id_fields(operation: _Operation, fields: Mapping[str, Any]) -> None:
+    ids = sorted(set(fields) & set(operation.id_fields))
+    if ids:
+        raise ValueError(
+            f"{', '.join(ids)} can't be passed as fields. Requests use the ids of the"
+            " deadline_batch and the method's arguments."
+        )
+
+
 def deadline_batch(
     deadline: Any,
     *,
@@ -454,7 +511,7 @@ def deadline_batch(
     deadline = api.get_boto3_client("deadline")
     with api.deadline_batch(deadline, farm_id=farm_id, queue_id=queue_id) as batch:
         jobs = {job_id: batch.get_job(job_id) for job_id in job_ids}
-        for job_id in failed_task_ids:
+        for job_id, step_id, task_id in failed_tasks:
             batch.update_task(job_id, step_id, task_id, targetRunStatus="PENDING")
     for job_id, job in jobs.items():
         print(job.result()["name"])
@@ -462,9 +519,17 @@ def deadline_batch(
 
     Each request returns a [BatchFuture][deadline.client.api.BatchFuture]. Its `result()`
     matches the single-item API: the item in the Get* response shape, `None` for an update, or
-    the same modeled `ClientError` the single-item call raises. An item that is in neither the
-    items nor the errors of a response raises a `ClientError` with the code
-    `MissingFromResponse`.
+    a `ClientError` of the same modeled exception class and error code the single-item call
+    raises. Its `operation_name` is the batch API's, for example `BatchGetJob`. An item that is
+    in neither the items nor the errors of a response raises a `ClientError` with the code
+    [MISSING_FROM_RESPONSE][deadline.client.api.MISSING_FROM_RESPONSE]. Use
+    [error_code][deadline.client.api.error_code] and
+    [error_message][deadline.client.api.error_message] to read an error.
+
+    Update fields use the API's names, for example `targetRunStatus="PENDING"`. Each request is
+    validated against the API model when it's queued, so a bad request raises botocore's
+    `ParamValidationError` from the `get_*` or `update_*` call. Passing an id field such as
+    `farmId` as a field raises `ValueError`.
 
     An operation takes effect at some point between when it is queued and when its `result()`
     returns. To order two operations, resolve the first before queueing the second.
@@ -476,6 +541,21 @@ def deadline_batch(
       pending request,
     * when the `with` block exits normally.
 
+    So queueing the 100th request of an operation can block on a call and its retries, and
+    calling `result()` inside the block sends what is pending. Queue every request before
+    resolving any of them:
+
+    ```python
+    # One call per job:
+    with api.deadline_batch(deadline, farm_id=farm_id, queue_id=queue_id) as batch:
+        names = [batch.get_job(job_id).result()["name"] for job_id in job_ids]
+
+    # One call per 100 jobs:
+    with api.deadline_batch(deadline, farm_id=farm_id, queue_id=queue_id) as batch:
+        futures = [batch.get_job(job_id) for job_id in job_ids]
+    names = [future.result()["name"] for future in futures]
+    ```
+
     Queueing two updates to the same item while the first is unsent raises `ValueError`.
     Queueing a get for an item that already has an unsent get returns the same future.
 
@@ -486,8 +566,9 @@ def deadline_batch(
 
     Per-item throttling and internal errors are retried with backoff while sending, so
     resolving one future can wait on retries for other items. If a whole call fails, every
-    request in that call gets its exception and `call_failed` is `True`. A context is not
-    thread-safe.
+    request in that call gets its own copy of the exception and `call_failed` is `True`. A
+    request that was in flight when the block was interrupted may have been applied. A context
+    is not thread-safe.
 
     [deadline:BatchGetJob]: https://docs.aws.amazon.com/deadline-cloud/latest/APIReference/API_BatchGetJob.html
     [deadline:BatchUpdateTask]: https://docs.aws.amazon.com/deadline-cloud/latest/APIReference/API_BatchUpdateTask.html

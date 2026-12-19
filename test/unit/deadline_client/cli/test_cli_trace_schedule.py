@@ -8,11 +8,14 @@ command with ``ZeroDivisionError`` or ``KeyError``.
 from __future__ import annotations
 
 import datetime
+from unittest.mock import MagicMock
 
 import pytest
+from botocore.exceptions import ClientError
 
 from deadline.client.cli._groups._trace_schedule import (
     _build_trace_events,
+    _fetch_steps_and_tasks,
     _get_all_sessions,
     _print_summary,
 )
@@ -159,10 +162,6 @@ def test_build_trace_events_skips_session_without_started_at():
     assert session_ids == {"session-1"}
 
 
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
-
-
 _FARM = "farm-0123456789abcdefabcdefabcdefabcd"
 _QUEUE = "queue-0123456789abcdefabcdefabcdefabcd"
 _JOB = "job-0123456789abcdefabcdefabcdefabcd"
@@ -178,8 +177,6 @@ def _sessions_running(tasks):
 
 
 def _fake_deadline():
-    from unittest.mock import MagicMock
-
     deadline = MagicMock()
     deadline.batch_get_step.side_effect = lambda identifiers: {
         "steps": [{**i, "name": "Step"} for i in identifiers],
@@ -197,8 +194,6 @@ def _fake_deadline():
 
 
 def test_fetch_steps_and_tasks_warns_about_items_it_cannot_get(capsys):
-    from deadline.client.cli._groups._trace_schedule import _fetch_steps_and_tasks
-
     deadline = _fake_deadline()
     steps, tasks = _fetch_steps_and_tasks(deadline, _FARM, _QUEUE, _JOB, _sessions_running(_TASKS))
 
@@ -212,10 +207,6 @@ def test_fetch_steps_and_tasks_warns_about_items_it_cannot_get(capsys):
 
 
 def test_fetch_steps_and_tasks_raises_when_a_whole_call_fails():
-    from botocore.exceptions import ClientError
-
-    from deadline.client.cli._groups._trace_schedule import _fetch_steps_and_tasks
-
     deadline = _fake_deadline()
     denied = ClientError(
         {"Error": {"Code": "AccessDeniedException", "Message": "no"}}, "BatchGetStep"
@@ -224,4 +215,8 @@ def test_fetch_steps_and_tasks_raises_when_a_whole_call_fails():
 
     with pytest.raises(ClientError) as raised:
         _fetch_steps_and_tasks(deadline, _FARM, _QUEUE, _JOB, _sessions_running(_TASKS))
-    assert raised.value is denied
+    assert raised.value.response == denied.response
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

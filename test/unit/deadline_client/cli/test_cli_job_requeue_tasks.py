@@ -8,6 +8,7 @@ import pytest
 from unittest.mock import MagicMock, patch
 
 import click
+from botocore.exceptions import ClientError
 from click.testing import CliRunner
 
 from deadline.client.cli import main
@@ -475,3 +476,52 @@ def test_cli_job_requeue_tasks_sends_100_tasks_per_call(fresh_deadline_config, d
         100,
         50,
     ]
+
+
+def _mock_failed_tasks(deadline_mock, count):
+    deadline_mock.get_job.return_value["taskRunStatusCounts"] = {"FAILED": count}
+    deadline_mock.list_steps.return_value["steps"][0]["taskRunStatusCounts"] = {"FAILED": count}
+    return [{"taskId": f"{MOCK_TASK_ID_PREFIX}-{i}", "runStatus": "FAILED"} for i in range(count)]
+
+
+def test_cli_job_requeue_tasks_reports_a_whole_call_failure_once(
+    fresh_deadline_config, deadline_mock
+):
+    add_mocks_for_job_requeue_tasks(deadline_mock)
+    deadline_mock.list_tasks.return_value = {"tasks": _mock_failed_tasks(deadline_mock, 250)}
+    deadline_mock.batch_update_task.side_effect = ClientError(
+        {"Error": {"Code": "AccessDeniedException", "Message": "not allowed"}}, "BatchUpdateTask"
+    )
+
+    result = _invoke_requeue_tasks()
+
+    assert result.exit_code != 0, result.output
+    assert "Requeued a total of 0 tasks." in result.output
+    assert "Failed to requeue 250 tasks:" in result.output
+    assert result.output.count("not allowed") == 1
+    assert "250 tasks: AccessDeniedException: not allowed" in result.output
+
+
+def test_cli_job_requeue_tasks_reports_progress_when_listing_fails(
+    fresh_deadline_config, deadline_mock
+):
+    """When a list_tasks page fails after a batch went out, the command still reports the
+    requeued count and the unsent tasks before raising the error."""
+    add_mocks_for_job_requeue_tasks(deadline_mock)
+    tasks = _mock_failed_tasks(deadline_mock, 150)
+    deadline_mock.list_tasks.return_value = None
+    deadline_mock.list_tasks.side_effect = [
+        {"tasks": tasks, "nextToken": "page-2"},
+        ClientError(
+            {"Error": {"Code": "InternalServerErrorException", "Message": "list failed"}},
+            "ListTasks",
+        ),
+    ]
+
+    result = _invoke_requeue_tasks()
+
+    assert result.exit_code != 0, result.output
+    assert "list failed" in result.output
+    assert "Requeued a total of 100 tasks." in result.output
+    assert "50 listed tasks were not sent" in result.output
+    assert [len(c.kwargs["tasks"]) for c in deadline_mock.batch_update_task.call_args_list] == [100]

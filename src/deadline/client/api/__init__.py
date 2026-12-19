@@ -59,11 +59,13 @@ __all__ = [  # noqa: RUF022  grouped by feature, not sorted
     "WorkerLogResult",
     # Batched requests
     "deadline_batch",
-    "DeadlineBatch",
     "BatchFuture",
     "BatchErrors",
     "BatchCancelledError",
     "gather_batch_results",
+    "error_code",
+    "error_message",
+    "MISSING_FROM_RESPONSE",
     # Diagnostics APIs
     "get_job",
     "get_session",
@@ -141,11 +143,13 @@ from ._job_monitoring import (
 )
 from ._batch import (
     deadline_batch,
-    DeadlineBatch,
     BatchFuture,
     BatchErrors,
     BatchCancelledError,
     gather_batch_results,
+    error_code,
+    error_message,
+    MISSING_FROM_RESPONSE,
 )
 from ._mcp import (
     get_job,
