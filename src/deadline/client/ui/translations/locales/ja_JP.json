@@ -194,5 +194,6 @@
   "{count} added": "追加 {count} 件",
   "{count} auto": "自動 {count} 件",
   "{count} selected": "選択 {count} 件",
-  "{title} ({counts})": "{title} ({counts})"
+  "{title} ({counts})": "{title} ({counts})",
+  "This job has no job-specific settings.": "このジョブにはジョブ固有の設定がありません。"
 }

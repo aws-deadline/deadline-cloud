@@ -194,5 +194,6 @@
   "{count} added": "추가 {count}개",
   "{count} auto": "자동 {count}개",
   "{count} selected": "선택 {count}개",
-  "{title} ({counts})": "{title} ({counts})"
+  "{title} ({counts})": "{title} ({counts})",
+  "This job has no job-specific settings.": "이 작업에는 작업별 설정이 없습니다."
 }

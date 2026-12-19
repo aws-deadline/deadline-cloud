@@ -194,5 +194,6 @@
   "{count} added": "已新增 {count} 個",
   "{count} auto": "自動 {count} 個",
   "{count} selected": "已選取 {count} 個",
-  "{title} ({counts})": "{title} ({counts})"
+  "{title} ({counts})": "{title} ({counts})",
+  "This job has no job-specific settings.": "此工作沒有工作專屬設定。"
 }

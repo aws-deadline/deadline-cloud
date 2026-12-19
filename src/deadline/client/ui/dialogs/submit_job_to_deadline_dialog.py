@@ -11,9 +11,17 @@ import shutil
 from typing import Any, Dict, Optional, Protocol
 import yaml
 
-from qtpy.QtCore import QSize, Qt, QThread, QTimer, Signal as _Signal  # pylint: disable=import-error
-from qtpy.QtGui import QKeyEvent  # pylint: disable=import-error
+from qtpy.QtCore import QEvent, QSize, Qt, QThread, QTimer, Signal as _Signal  # pylint: disable=import-error
+from qtpy.QtGui import QKeyEvent, QPalette  # pylint: disable=import-error
 from qtpy.QtWidgets import (  # pylint: disable=import-error; type: ignore
+    QAbstractButton,
+    QAbstractItemView,
+    QAbstractSlider,
+    QAbstractSpinBox,
+    QComboBox,
+    QLineEdit,
+    QPlainTextEdit,
+    QTextEdit,
     QApplication,
     QDialog,
     QDialogButtonBox,
@@ -95,9 +103,49 @@ _FRAMELESS_GROUP_BOX_QSS = (
 )
 
 
+# Qt's QWIDGETSIZE_MAX: the default maximum width/height of a widget.
+_QWIDGETSIZE_MAX = (1 << 24) - 1
+
+# Widget types that count as a job-specific setting someone can change.
+_INPUT_CONTROL_TYPES = (
+    QAbstractButton,
+    QAbstractItemView,
+    QAbstractSlider,
+    QAbstractSpinBox,
+    QComboBox,
+    QLineEdit,
+    QPlainTextEdit,
+    QTextEdit,
+)
+
+
+def _flatten_group_boxes(content: QWidget, *, remove_frames: bool) -> None:
+    """Draw the group boxes in content without frames, keeping titles and grouping.
+
+    remove_frames adds a style sheet that drops the frame, for styles that still
+    draw one around flat group boxes (Fusion, Windows, DCC styles; not macOS).
+    """
+    for group in content.findChildren(QGroupBox):
+        group.setFlat(True)
+        untitled = not group.title()
+        if untitled:
+            # An untitled box only groups its rows; without a frame its margins
+            # read as stray indent and padding, so its rows sit flush with the
+            # titles of the groups around it.
+            # QWidget.layout(): some widgets shadow layout() with a layout attribute.
+            group_layout = QWidget.layout(group)
+            if group_layout is not None:
+                group_layout.setContentsMargins(0, 0, 0, 0)
+        if remove_frames:
+            group.setProperty("deadlineFrameless", "untitled" if untitled else "titled")
+            group.setStyleSheet(_FRAMELESS_GROUP_BOX_QSS)
+
+
 class SubmitJobToDeadlineDialog(QDialog):
     """
-    A widget containing all the standard tabs for submitting an AWS Deadline Cloud job.
+    A dialog for submitting an AWS Deadline Cloud job: one scrolling page with the job
+    properties, the submitter's job-specific settings, and collapsed sections for job
+    attachments and (optionally) host requirements.
 
     If you're using this dialog within an application and want it to stay in front,
     pass f=Qt.Tool, a flag that tells it to do that.
@@ -403,7 +451,7 @@ class SubmitJobToDeadlineDialog(QDialog):
         self.shared_job_settings.parameter_changed.connect(self.on_shared_job_parameter_changed)
         self.page_layout.addWidget(self.shared_job_settings)
         self.shared_job_settings.parameter_changed.connect(self.on_shared_job_parameter_changed)
-        # When the user edits the farm/queue selectors on the tab, reload queue
+        # When the user edits the farm/queue selectors, reload queue
         # parameters and refresh the Submit button enable state. This does NOT go
         # through refresh_deadline_settings on purpose: the combos have already
         # updated their own lists, so re-listing them (and re-running auto-select)
@@ -424,6 +472,19 @@ class SubmitJobToDeadlineDialog(QDialog):
         job_settings_layout = QVBoxLayout(self.job_settings_box)
         job_settings_layout.setContentsMargins(0, 0, 0, 0)
         job_settings_layout.addWidget(self.job_settings)
+        # Shown when the submitter has no job-specific settings, so the section
+        # doesn't look broken or still loading.
+        self.job_settings_placeholder = QLabel(tr("This job has no job-specific settings."))
+        placeholder_palette = self.job_settings_placeholder.palette()
+        placeholder_palette.setColor(
+            QPalette.WindowText, placeholder_palette.color(QPalette.PlaceholderText)
+        )
+        self.job_settings_placeholder.setPalette(placeholder_palette)
+        self.job_settings_placeholder.setContentsMargins(9, 6, 9, 6)
+        job_settings_layout.addWidget(self.job_settings_placeholder)
+        # Re-check whenever the job settings' contents change, e.g. a newly loaded bundle.
+        self.job_settings.installEventFilter(self)
+        self._update_job_settings_placeholder()
         self.shared_job_settings.set_job_specific_settings_widget(self.job_settings_box)
         # The job-specific settings share the page's scroll area.
         self.job_settings_tab = self.page_scroll
@@ -432,29 +493,31 @@ class SubmitJobToDeadlineDialog(QDialog):
         if hasattr(self.job_settings, "valid_parameters"):
             self.job_settings.valid_parameters.connect(self._set_submit_button_state)
 
+    def _update_job_settings_placeholder(self) -> None:
+        """Show the placeholder only when the job settings have no input controls."""
+        has_inputs = any(
+            control.isVisibleTo(self.job_settings)
+            for control_type in _INPUT_CONTROL_TYPES
+            for control in self.job_settings.findChildren(control_type)
+        )
+        self.job_settings_placeholder.setVisible(not has_inputs)
+        # Collapse (rather than hide) an empty job settings widget: its margins would
+        # leave a gap above the placeholder, and a hidden widget stops reporting the
+        # layout changes that tell us settings have appeared.
+        self.job_settings.setMaximumHeight(_QWIDGETSIZE_MAX if has_inputs else 0)
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is getattr(self, "job_settings", None) and event.type() == QEvent.LayoutRequest:
+            self._update_job_settings_placeholder()
+        return super().eventFilter(watched, event)
+
     def _add_collapsed_section(self, title: str, content: QWidget) -> ExpandableSection:
         """Add a collapsed section to the bottom of the page, aligned with the sections above."""
-        # One container per section, like the boxes above: the content's own group
-        # boxes go flat (title, no frame) inside a single untitled box.
         section = ExpandableSection(title, disable_content_paddings=True, parent=self.page)
         section.set_header_style("font-weight: bold;")
-        # Styles other than macOS (Fusion, Windows, DCC styles) still frame flat group
-        # boxes, so drop the frame there with a style sheet scoped to these boxes.
-        draws_flat_frames = self.style().objectName().lower() != "macos"
-        for group in content.findChildren(QGroupBox):
-            group.setFlat(True)
-            untitled = not group.title()
-            if untitled:
-                # An untitled box only groups its rows; without a frame its margins
-                # read as stray indent and padding, so its rows sit flush with the
-                # titles of the groups around it.
-                # QWidget.layout(): some widgets shadow layout() with a layout attribute.
-                group_layout = QWidget.layout(group)
-                if group_layout is not None:
-                    group_layout.setContentsMargins(0, 0, 0, 0)
-            if draws_flat_frames:
-                group.setProperty("deadlineFrameless", "untitled" if untitled else "titled")
-                group.setStyleSheet(_FRAMELESS_GROUP_BOX_QSS)
+        # One container per section, like the boxes above: the content's own group
+        # boxes go flat inside a single untitled box.
+        _flatten_group_boxes(content, remove_frames=self.style().objectName().lower() != "macos")
         content_layout = QWidget.layout(content)
         if content_layout is not None:
             content_layout.setContentsMargins(0, 0, 0, 0)

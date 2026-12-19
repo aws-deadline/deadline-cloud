@@ -194,5 +194,6 @@
   "{count} added": "{count} ajoutés",
   "{count} auto": "{count} automatiques",
   "{count} selected": "{count} sélectionnés",
-  "{title} ({counts})": "{title} ({counts})"
+  "{title} ({counts})": "{title} ({counts})",
+  "This job has no job-specific settings.": "Cette tâche n'a aucun paramètre spécifique."
 }

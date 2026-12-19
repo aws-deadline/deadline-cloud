@@ -47,7 +47,7 @@ class ExpandableSection(QWidget):
         self._header.setChecked(expanded)
         self._header.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
         if title:
-            self._header.setText(f" {title}")
+            self.set_title(title)
         self._header.toggled.connect(self._on_toggled)
         self._layout.addWidget(self._header)
 
@@ -55,7 +55,10 @@ class ExpandableSection(QWidget):
 
     def set_title(self, title: str):
         """Update the section header text."""
+        # The leading space separates the text from the arrow; the accessible name
+        # is the title alone so assistive tech and UI tests see the plain title.
         self._header.setText(f" {title}")
+        self._header.setAccessibleName(title)
 
     def set_header_style(self, qss: str):
         """Set custom stylesheet on the header button."""

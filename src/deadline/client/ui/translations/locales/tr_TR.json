@@ -194,5 +194,6 @@
   "{count} added": "{count} eklendi",
   "{count} auto": "{count} otomatik",
   "{count} selected": "{count} seçili",
-  "{title} ({counts})": "{title} ({counts})"
+  "{title} ({counts})": "{title} ({counts})",
+  "This job has no job-specific settings.": "Bu işin işe özgü ayarı yok."
 }

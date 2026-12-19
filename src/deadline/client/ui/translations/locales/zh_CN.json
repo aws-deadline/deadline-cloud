@@ -194,5 +194,6 @@
   "{count} added": "已添加 {count} 个",
   "{count} auto": "自动 {count} 个",
   "{count} selected": "已选择 {count} 个",
-  "{title} ({counts})": "{title} ({counts})"
+  "{title} ({counts})": "{title} ({counts})",
+  "This job has no job-specific settings.": "此作业没有作业特定设置。"
 }
