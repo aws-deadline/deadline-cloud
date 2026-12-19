@@ -11,19 +11,29 @@ import shutil
 from typing import Any, Dict, Optional, Protocol
 import yaml
 
-from qtpy.QtCore import QSize, Qt, QThread, QTimer, Signal as _Signal  # pylint: disable=import-error
-from qtpy.QtGui import QKeyEvent  # pylint: disable=import-error
+from qtpy.QtCore import QEvent, QObject, QSize, Qt, QThread, QTimer, Signal as _Signal  # pylint: disable=import-error
+from qtpy.QtGui import QKeyEvent, QPalette  # pylint: disable=import-error
 from qtpy.QtWidgets import (  # pylint: disable=import-error; type: ignore
+    QAbstractButton,
+    QAbstractItemView,
+    QAbstractSlider,
+    QAbstractSpinBox,
+    QComboBox,
+    QLineEdit,
+    QPlainTextEdit,
+    QTextEdit,
     QApplication,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QFrame,
+    QGroupBox,
     QLabel,
     QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
-    QTabWidget,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -50,6 +60,7 @@ from ...job_bundle._repository import (
     sanitize_bundle_name as _sanitize_bundle_name,
 )
 from ..widgets.deadline_authentication_status_widget import DeadlineAuthenticationStatusWidget
+from ..widgets.expandable_section import ExpandableSection
 from ..widgets.job_attachments_tab import JobAttachmentsWidget
 from ..widgets.shared_job_settings_tab import SharedJobSettingsWidget
 from ..widgets.host_requirements_tab import HostRequirementsWidget
@@ -81,9 +92,117 @@ class OnCreateJobBundleCallback(Protocol):
     ) -> Optional[dict[str, Any]]: ...
 
 
+# Keeps a group box's title and contents but draws no frame around them. Scoped by
+# a property so group boxes created inside it later (for example custom host
+# requirement cards) keep their frames.
+_FRAMELESS_GROUP_BOX_QSS = (
+    'QGroupBox[deadlineFrameless="titled"] { border: none; margin-top: 1.4em; padding-top: 0px; }'
+    'QGroupBox[deadlineFrameless="titled"]::title { subcontrol-origin: margin;'
+    " subcontrol-position: top left; left: 0px; padding: 0px; }"
+    'QGroupBox[deadlineFrameless="untitled"] { border: none; margin: 0px; padding: 0px; }'
+)
+
+
+_DIALOG_MIN_WIDTH = 400
+
+# Qt's native macOS style: "macos" in Qt 6, "macintosh" in Qt 5.
+_MACOS_STYLE_NAMES = {"macos", "macintosh"}
+
+# Qt's QWIDGETSIZE_MAX: the default maximum width/height of a widget.
+_QWIDGETSIZE_MAX = (1 << 24) - 1
+
+# Widget types that count as job-specific settings content: anything someone can
+# change, plus text labels (some submitters show read-only details such as a scene
+# path).
+_CONTENT_WIDGET_TYPES = (
+    QLabel,
+    QAbstractButton,
+    QAbstractItemView,
+    QAbstractSlider,
+    QAbstractSpinBox,
+    QComboBox,
+    QLineEdit,
+    QPlainTextEdit,
+    QTextEdit,
+)
+
+
+class _LayoutChangeWatcher(QObject):
+    """Event filter that signals when the watched widget's layout changes."""
+
+    layout_changed = _Signal()
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.LayoutRequest:
+            self.layout_changed.emit()
+        return super().eventFilter(watched, event)
+
+
+class _TabsCompat:
+    """Stand-in for the dialog's former QTabWidget, ``SubmitJobToDeadlineDialog.tabs``.
+
+    The submitter used to be a set of tabs, and some submitters add their own with
+    ``dialog.tabs.addTab(widget, label)``. Each added "tab" becomes a collapsed
+    section at the bottom of the page. New code should call
+    ``SubmitJobToDeadlineDialog.add_section`` instead.
+    """
+
+    def __init__(self, dialog: "SubmitJobToDeadlineDialog"):
+        self._dialog = dialog
+        self._sections: list[tuple[str, QWidget, ExpandableSection]] = []
+
+    def addTab(self, widget: QWidget, label: str) -> int:
+        self._sections.append((label, widget, self._dialog.add_section(label, widget)))
+        return len(self._sections) - 1
+
+    def count(self) -> int:
+        return len(self._sections)
+
+    def tabText(self, index: int) -> str:
+        return self._sections[index][0]
+
+    def widget(self, index: int) -> Optional[QWidget]:
+        return self._sections[index][1] if 0 <= index < len(self._sections) else None
+
+    def indexOf(self, widget: QWidget) -> int:
+        return next((i for i, s in enumerate(self._sections) if s[1] is widget), -1)
+
+    def setCurrentIndex(self, index: int) -> None:
+        """Open that section, as switching to a tab used to show it."""
+        if 0 <= index < len(self._sections):
+            self._sections[index][2].set_expanded(True)
+
+    def setCurrentWidget(self, widget: QWidget) -> None:
+        self.setCurrentIndex(self.indexOf(widget))
+
+
+def _flatten_group_boxes(content: QWidget, *, remove_frames: bool) -> None:
+    """Draw the group boxes in content without frames, keeping titles and grouping.
+
+    remove_frames adds a style sheet that drops the frame, for styles that still
+    draw one around flat group boxes (Fusion, Windows, DCC styles; not macOS).
+    """
+    for group in content.findChildren(QGroupBox):
+        group.setFlat(True)
+        untitled = not group.title()
+        if untitled:
+            # An untitled box only groups its rows; without a frame its margins
+            # read as stray indent and padding, so its rows sit flush with the
+            # titles of the groups around it.
+            # QWidget.layout(): some widgets shadow layout() with a layout attribute.
+            group_layout = QWidget.layout(group)
+            if group_layout is not None:
+                group_layout.setContentsMargins(0, 0, 0, 0)
+        if remove_frames:
+            group.setProperty("deadlineFrameless", "untitled" if untitled else "titled")
+            group.setStyleSheet(_FRAMELESS_GROUP_BOX_QSS)
+
+
 class SubmitJobToDeadlineDialog(QDialog):
     """
-    A widget containing all the standard tabs for submitting an AWS Deadline Cloud job.
+    A dialog for submitting an AWS Deadline Cloud job: one scrolling page with the job
+    properties, the submitter's job-specific settings, and collapsed sections for job
+    attachments and (optionally) host requirements.
 
     If you're using this dialog within an application and want it to stay in front,
     pass f=Qt.Tool, a flag that tells it to do that.
@@ -150,7 +269,7 @@ class SubmitJobToDeadlineDialog(QDialog):
                 window_title = f"{formatted_name}"
         self.setWindowTitle(window_title)
 
-        self.setMinimumSize(400, 400)
+        self.setMinimumSize(_DIALOG_MIN_WIDTH, 400)
 
         self.job_settings_type = type(initial_job_settings)
         self.submitter_info = submitter_info or SubmitterInfo(
@@ -227,8 +346,19 @@ class SubmitJobToDeadlineDialog(QDialog):
 
         man_layout = QFormLayout()
         self.lyt.addLayout(man_layout)
-        self.tabs = QTabWidget()
-        self.lyt.addWidget(self.tabs)
+        # One scrolling page: job settings first, then collapsed sections for the
+        # settings most submissions leave alone. The dialog window is the container.
+        self.page_scroll = QScrollArea()
+        self.page_scroll.setFrameShape(QFrame.NoFrame)
+        self.page_scroll.setWidgetResizable(True)
+        self.page_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.page = QWidget()
+        self.page_layout = QVBoxLayout(self.page)
+        self.page_layout.setContentsMargins(0, 0, 0, 0)
+        self.page_scroll.setWidget(self.page)
+        # Sections go above a trailing stretch once the page is built.
+        self._page_stretch_count = 0
+        self.lyt.addWidget(self.page_scroll)
 
         self._build_shared_job_settings_tab(initial_job_settings, initial_shared_parameter_values)
         self._build_job_settings_tab(job_setup_widget_type, initial_job_settings)
@@ -237,6 +367,10 @@ class SubmitJobToDeadlineDialog(QDialog):
         # Show host requirements only if requested by the constructor
         if self.show_host_requirements_tab:
             self._build_host_requirements_tab(host_requirements)
+        self.page_layout.addStretch(1)
+        self._page_stretch_count = 1
+        # Compatibility for submitters that added their own tabs; see _TabsCompat.
+        self.tabs = _TabsCompat(self)
 
         self.auth_status_box = DeadlineAuthenticationStatusWidget(self)
         self.auth_status_box.switch_profile_clicked.connect(self.on_switch_profile_clicked)
@@ -316,7 +450,9 @@ class SubmitJobToDeadlineDialog(QDialog):
                 )
             if farm_configured and queue_configured and not queue_valid:
                 issues.append(
-                    tr("Queue parameters are not valid. Check Shared job settings tab for details.")
+                    tr(
+                        "Queue parameters are not valid. Check the queue environment settings for details."
+                    )
                 )
             if invalid_parameters:
                 issues.append(
@@ -348,7 +484,7 @@ class SubmitJobToDeadlineDialog(QDialog):
         self.shared_job_settings.refresh_queue_parameters()
 
     def _on_deadline_cloud_selection_changed(self):
-        """React to a farm/queue selection made on the Shared job settings tab.
+        """React to a farm/queue selection made in Job Properties.
 
         Only updates the Submit button state and reloads queue parameters; it does
         not re-list the resource combos (the controller has already cascaded their
@@ -367,8 +503,7 @@ class SubmitJobToDeadlineDialog(QDialog):
         super().keyPressEvent(event)
 
     def _build_shared_job_settings_tab(self, initial_job_settings, initial_shared_parameter_values):
-        self.shared_job_settings_tab = QScrollArea()
-        self.tabs.addTab(self.shared_job_settings_tab, tr("Shared job settings"))
+        self.shared_job_settings_tab = self.page_scroll
         self.shared_job_settings = SharedJobSettingsWidget(
             initial_settings=initial_job_settings,
             initial_shared_parameter_values=initial_shared_parameter_values,
@@ -376,10 +511,8 @@ class SubmitJobToDeadlineDialog(QDialog):
             parent=self,
         )
         self.shared_job_settings.parameter_changed.connect(self.on_shared_job_parameter_changed)
-        self.shared_job_settings_tab.setWidget(self.shared_job_settings)
-        self.shared_job_settings_tab.setWidgetResizable(True)
-        self.shared_job_settings.parameter_changed.connect(self.on_shared_job_parameter_changed)
-        # When the user edits the farm/queue selectors on the tab, reload queue
+        self.page_layout.addWidget(self.shared_job_settings)
+        # When the user edits the farm/queue selectors, reload queue
         # parameters and refresh the Submit button enable state. This does NOT go
         # through refresh_deadline_settings on purpose: the combos have already
         # updated their own lists, so re-listing them (and re-running auto-select)
@@ -389,36 +522,129 @@ class SubmitJobToDeadlineDialog(QDialog):
         )
 
     def _build_job_settings_tab(self, job_setup_widget_type, initial_job_settings):
-        self.job_settings_tab = QScrollArea()
-        self.tabs.addTab(self.job_settings_tab, tr("Job-specific settings"))
-        self.job_settings_tab.setWidgetResizable(True)
-
+        """Build the submitter's job-specific settings as a section of the page."""
         self.job_settings = job_setup_widget_type(
             initial_settings=initial_job_settings, parent=self
         )
-        self.job_settings_tab.setWidget(self.job_settings)
+        self.job_settings_box = QGroupBox(tr("Job-specific settings"))
+        # Job settings widgets were built to fill a whole tab and may end in an
+        # expanding spacer; keep the section only as tall as its content.
+        self.job_settings_box.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        job_settings_layout = QVBoxLayout(self.job_settings_box)
+        job_settings_layout.setContentsMargins(0, 0, 0, 0)
+        job_settings_layout.addWidget(self.job_settings)
+        # Shown when the submitter has no job-specific settings, so the section
+        # doesn't look broken or still loading.
+        self.job_settings_placeholder = QLabel(tr("This job has no job-specific settings."))
+        placeholder_palette = self.job_settings_placeholder.palette()
+        placeholder_palette.setColor(
+            QPalette.WindowText, placeholder_palette.color(QPalette.PlaceholderText)
+        )
+        self.job_settings_placeholder.setPalette(placeholder_palette)
+        self.job_settings_placeholder.setContentsMargins(9, 6, 9, 6)
+        job_settings_layout.addWidget(self.job_settings_placeholder)
+        # Re-check whenever the job settings' contents change, e.g. a newly loaded bundle.
+        self._job_settings_watcher = _LayoutChangeWatcher(self)
+        self._job_settings_watcher.layout_changed.connect(self._update_job_settings_placeholder)
+        self.job_settings.installEventFilter(self._job_settings_watcher)
+        self._update_job_settings_placeholder()
+        self.shared_job_settings.set_job_specific_settings_widget(self.job_settings_box)
+        # The job-specific settings share the page's scroll area.
+        self.job_settings_tab = self.page_scroll
         if hasattr(self.job_settings, "parameter_changed"):
             self.job_settings.parameter_changed.connect(self.on_job_template_parameter_changed)
         if hasattr(self.job_settings, "valid_parameters"):
             self.job_settings.valid_parameters.connect(self._set_submit_button_state)
 
+    def _update_job_settings_placeholder(self) -> None:
+        """Show the placeholder only when the job settings show nothing at all."""
+        has_content = any(
+            control.isVisibleTo(self.job_settings)
+            and (not isinstance(control, QLabel) or bool(control.text()))
+            for control_type in _CONTENT_WIDGET_TYPES
+            for control in self.job_settings.findChildren(control_type)
+        )
+        self.job_settings_placeholder.setVisible(not has_content)
+        # Collapse (rather than hide) an empty job settings widget: its margins would
+        # leave a gap above the placeholder, and a hidden widget stops reporting the
+        # layout changes that tell us settings have appeared.
+        self.job_settings.setMaximumHeight(_QWIDGETSIZE_MAX if has_content else 0)
+
+    def add_section(self, title: str, content: QWidget) -> ExpandableSection:
+        """Add a collapsed section with the given content to the bottom of the page.
+
+        Submitters can use this for extra settings of their own. Group boxes in
+        content are drawn flat inside the section's single container.
+        """
+        return self._add_collapsed_section(title, content)
+
+    def _add_collapsed_section(self, title: str, content: QWidget) -> ExpandableSection:
+        """Add a collapsed section to the bottom of the page, aligned with the sections above."""
+        section = ExpandableSection(title, disable_content_paddings=True, parent=self.page)
+        section.set_header_style("font-weight: bold;")
+        # One container per section, like the boxes above: the content's own group
+        # boxes go flat inside a single untitled box.
+        _flatten_group_boxes(
+            content, remove_frames=self.style().objectName().lower() not in _MACOS_STYLE_NAMES
+        )
+        content_layout = QWidget.layout(content)
+        if content_layout is not None:
+            content_layout.setContentsMargins(0, 0, 0, 0)
+        container = QGroupBox()
+        container_layout = QVBoxLayout(container)
+        container_layout.addWidget(content)
+        # A small gap between the header and the container.
+        container.setContentsMargins(0, 6, 0, 0)
+        section.set_content(container)
+        section.setContentsMargins(11, 4, 11, 4)
+        # Measure on the next event-loop pass, once the shown/hidden content has been
+        # laid out; the layouts' cached minimum sizes are stale until then.
+        section.toggled.connect(lambda _expanded: QTimer.singleShot(0, self._fit_width_to_page))
+        # Above the trailing stretch once the page is built (sections added later
+        # by a submitter), so the stretch stays last.
+        self.page_layout.insertWidget(self.page_layout.count() - self._page_stretch_count, section)
+        return section
+
+    def _fit_width_to_page(self) -> None:
+        """Keep the dialog at least as wide as the page's open sections need.
+
+        The page scrolls vertically only, so the dialog's minimum width tracks the
+        page's: it grows (and the window widens) when a wide section opens and
+        relaxes when it closes. If the screen is too narrow for that, the page gets
+        a horizontal scroll bar instead, so nothing is clipped out of reach.
+        """
+        needed = (
+            self.page.minimumSizeHint().width()
+            + self.page_scroll.verticalScrollBar().sizeHint().width()
+            + self.lyt.contentsMargins().left()
+            + self.lyt.contentsMargins().right()
+        )
+        screen = self.screen()
+        available = screen.availableGeometry().width() if screen is not None else needed
+        if needed <= available:
+            self.page_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            self.setMinimumWidth(max(_DIALOG_MIN_WIDTH, needed))
+            if self.width() < needed:
+                self.resize(needed, self.height())
+        else:
+            self.page_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+            self.setMinimumWidth(_DIALOG_MIN_WIDTH)
+
     def _build_job_attachments_tab(
         self, auto_detected_attachments: AssetReferences, attachments: AssetReferences
     ):
-        self.job_attachments_tab = QScrollArea()
-        self.tabs.addTab(self.job_attachments_tab, tr("Job attachments"))
         self.job_attachments = JobAttachmentsWidget(
             auto_detected_attachments, attachments, parent=self
         )
-        self.job_attachments_tab.setWidget(self.job_attachments)
-        self.job_attachments_tab.setWidgetResizable(True)
+        self.job_attachments_tab = self._add_collapsed_section(
+            tr("Job attachments"), self.job_attachments
+        )
 
     def _build_host_requirements_tab(self, host_requirements: Optional[HostRequirements]):
         self.host_requirements = HostRequirementsWidget()
-        self.host_requirements_tab = QScrollArea()
-        self.tabs.addTab(self.host_requirements_tab, tr("Host requirements"))
-        self.host_requirements_tab.setWidget(self.host_requirements)
-        self.host_requirements_tab.setWidgetResizable(True)
+        self.host_requirements_tab = self._add_collapsed_section(
+            tr("Host requirements"), self.host_requirements
+        )
         if host_requirements:
             self.host_requirements.set_requirements(host_requirements)
 
