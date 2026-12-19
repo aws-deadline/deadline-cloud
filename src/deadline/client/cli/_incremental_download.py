@@ -68,8 +68,8 @@ from ...job_attachments.progress_tracker import (
     ProgressReportMetadata,
 )
 from ._common import _cli_object_repr, sigint_handler
-from ..api._batch import BatchFuture, deadline_batch, gather_batch_results
-from ..api._batch import error_code as _batch_error_code
+from ..api import BatchFuture, deadline_batch, gather_batch_results
+from ..api import error_code as _batch_error_code
 from ._sync_output_format import (
     _ENTRY_DETAIL_INDENT,
     _SyncOutputFormatter,

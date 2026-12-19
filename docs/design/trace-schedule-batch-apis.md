@@ -1,9 +1,5 @@
 # `deadline job trace-schedule` — batch-API design
 
-> The `_batch_get` helper described here is replaced by the public
-> `deadline.client.api.deadline_batch` context, which trace-schedule, `queue sync-output` and
-> `job requeue-tasks` use.
-
 ## Summary
 
 `deadline job trace-schedule` uses the Deadline Cloud batch-get APIs
@@ -28,8 +24,9 @@ action payloads, so `BatchGetSessionAction` would not reduce round-trips).
 ## Module layout
 
 ```
+src/deadline/client/api/
+└── _batch.py             # deadline_batch, the public batch-request context
 src/deadline/client/cli/_groups/
-├── _batch_get.py         # generic batch-get-with-retry helper
 ├── _trace_schedule.py    # the trace-schedule command body
 └── job_group.py          # imports and registers the command
 ```
@@ -38,10 +35,9 @@ src/deadline/client/cli/_groups/
 `_groups/`). Splitting `trace-schedule` out keeps that file focused on
 the other subcommands.
 
-`_job_helpers.py` already exists in the same directory for per-command
-formatting helpers (`_format_task_summary`, `_resolve_job_search`, etc.).
-It isn't the right home for a generic batch-get utility, so `_batch_get.py`
-is a separate module.
+Batching lives in `deadline.client.api` rather than in `_groups/`, because
+`queue sync-output` and `job requeue-tasks` use it too, and so can callers
+outside the CLI.
 
 ## API call pattern
 
@@ -58,50 +54,34 @@ The command extracts step and task references from the `taskRun` action
 definitions returned by `ListSessionActions`, deduplicates them, and
 fetches them in a single pair of batch passes before building the trace.
 
-## `_batch_get`
+## `deadline_batch`
 
 ```python
-def batch_get(
-    *,
-    deadline,  # boto3 deadline client
-    operation: str,  # "batch_get_task" etc.
-    identifiers: list[dict],
-    key_fn: Callable[[dict], Any],
-    items_field: str,  # "tasks" / "steps" / ...
-    id_fields: tuple[str, ...],
-    max_attempts: int = 3,
-    sleep: Callable[[float], None] = time.sleep,
-) -> tuple[dict, list[dict]]: ...
+from deadline.client import api
+
+with api.deadline_batch(deadline, farm_id=farm_id, queue_id=queue_id) as batch:
+    steps = {step_id: batch.get_step(job_id, step_id) for step_id in step_ids}
+    tasks = {task_id: batch.get_task(job_id, step_id, task_id) for step_id, task_id in task_refs}
+results, errors = api.gather_batch_results(tasks)
 ```
 
-Behavior:
+Each `get_*` or `update_*` call queues one request and returns a `BatchFuture`. Its
+`result()` matches the single-item API: the item in the Get* shape, `None` for an update,
+or a `ClientError` of the same modeled class and error code. The full contract is in the
+`deadline_batch` docstring. In brief:
 
-- **Chunking.** Identifiers are split into groups of 100 (the Deadline
-  Cloud API limit) and each group becomes one `getattr(deadline,
-  operation)(identifiers=chunk)` call.
-- **Successes.** Items from each chunk's `items_field` are keyed by
-  `key_fn(item)` and merged into a single result dict. A key is never
-  re-requested once fetched.
-- **Per-item errors.** Each response's `errors` list is partitioned by
-  `code`:
-  - `InternalServerErrorException`, `ThrottlingException` → **transient**,
-    re-queued for the next attempt (identifier reconstructed from the
-    error entry via `id_fields`).
-  - `ResourceNotFoundException`, `ValidationException`,
-    `AccessDeniedException`, any other code → **terminal**, returned to
-    the caller as-is.
-- **Retries.** Up to `max_attempts` total attempts per identifier.
-  Exponential backoff (`0.5 * 2^attempt` seconds) between attempts. After
-  the last attempt, still-unresolved identifiers are synthesized into
-  `{"code": "ExhaustedRetries", **identifier}` entries appended to the
-  terminal list.
-
-Return value is `(results, terminal_errors)`. Whole-call failures (e.g.
-throttling at the request level, 5xx) propagate as `ClientError` —
-botocore's standard retry mode already handles those.
-
-The helper is private to `cli/_groups/`; promote to
-`deadline.client.api` if a second caller appears.
+- **Chunking.** Requests are sent 100 per call (the API limit): when 100 are pending for
+  one operation, when an unsent future is resolved, or when the block exits.
+- **Per-item errors.** `InternalServerErrorException` and `ThrottlingException` are
+  retried with backoff (`0.5 * 2^attempt` seconds), resending only the items that failed,
+  up to `max_attempts` per item. Any other code, or a transient one that outlasts the
+  retries, is that item's error. An item in neither the items nor the errors of a response
+  gets `MISSING_FROM_RESPONSE`.
+- **Whole-call errors.** A call that fails as a whole gives each of its futures a copy of
+  the exception, with `call_failed` set, so callers can tell "this item failed" from "the
+  call failed".
+- **Validation.** Each request is validated against the API model when it's queued, so a
+  bad request fails on its own instead of failing its whole chunk.
 
 ## `_trace_schedule`
 
@@ -126,12 +106,11 @@ The command flow:
    - Walk the sessions' actions once to collect the set of unique
      `stepId`s and `(stepId, taskId)` pairs referenced by `taskRun`
      action definitions.
-   - Call `batch_get(..., operation="batch_get_step", ...)` for the step
-     IDs.
-   - Call `batch_get(..., operation="batch_get_task", ...)` for the task
-     refs.
-   - `_warn_on_errors` emits a brief `stderr` summary if any terminal
-     errors came back (showing up to 5 examples) and the trace continues
+   - Queue a `get_step` for each step ID and a `get_task` for each task
+     ref on one `deadline_batch`.
+   - `_results_or_warn` raises if a whole call failed. Otherwise it emits
+     a brief `stderr` summary if any items failed (showing up to 5
+     examples) and the trace continues
      with whatever was fetched. This matches the command's existing
      philosophy that the trace is a diagnostic and partial data is still
      valuable.
@@ -174,30 +153,24 @@ code paths:
 - `inject_batch_failure(operation, identifier, code, attempts=1,
   message="injected")` queues a one-shot (or N-shot) per-item error for
   a specific identifier on the next `attempts` calls. Used by tests to
-  exercise the transient/terminal error handling in `batch_get` without
+  exercise the transient/terminal error handling in `deadline_batch` without
   flaky simulation.
 - `set_mock_methods` wires `batch_get_step` / `batch_get_task` onto the
   `deadline_mock` `MagicMock` alongside the existing methods.
 
-The `BatchGetSession`, `BatchGetSessionAction`, `BatchGetJob`,
-`BatchGetWorker`, `BatchUpdateJob`, and `BatchUpdateTask` APIs are not
-implemented on the mock backend — deferred until a consumer needs them.
+`batch_update_task` is also on the mock backend, for `job requeue-tasks`.
+The `BatchGetSession`, `BatchGetSessionAction`, `BatchGetWorker`, and
+`BatchUpdateJob` APIs are not implemented on the mock backend — deferred
+until a consumer needs them.
 
 ## Tests
 
-**`test/unit/deadline_client/cli/test_batch_get.py`** — the `batch_get`
-helper in isolation:
-
-- Single batch, all succeed.
-- >100 identifiers chunk into multiple calls (100, 100, 50).
-- Terminal error (`ResourceNotFoundException`) is not retried.
-- Transient error (`ThrottlingException`) is retried once and recovers.
-- Transient error that never resolves produces a single
-  `ExhaustedRetries` entry after `max_attempts`.
-- Mix of success, transient-that-recovers, and terminal in one input.
-- Empty identifiers list makes no API call.
-- Both `ThrottlingException` and `InternalServerErrorException` are
-  treated as transient (parametrized test).
+**`test/unit/deadline_client/api/test_batch.py`** — `deadline_batch` in
+isolation: chunking (100, 100, 50), when requests are sent, the Get* shape,
+modeled item errors, missing items, retries of each transient code that
+resend only the throttled items, backoff timing, whole-call errors,
+cancellation, unchecked update failures, per-request validation, and the
+public exports.
 
 **`test/unit/deadline_client/test_mock_deadline_backend.py`** —
 `TestBatchGetApis`:

@@ -16,7 +16,7 @@ import boto3
 from freezegun import freeze_time
 import click
 from click.testing import CliRunner
-from deadline.client.api._batch import error_code
+from deadline.client.api import error_code
 from deadline.client.cli import main
 from deadline.client.cli._groups import queue_group
 import psutil
@@ -3781,6 +3781,50 @@ def test_incremental_output_download_transient_batch_get_job_error_keeps_job_in_
     # Both jobs are still tracked, at their original counts: a failure to fetch is not a
     # download attempt, so it must neither drop the job nor consume a retry.
     assert tracker_after == {throttled_job_id: 1, unauthorized_job_id: 2}, tracker_after
+
+
+def test_incremental_output_download_whole_call_not_found_keeps_jobs_in_tracker(
+    fresh_deadline_config, deadline_mock, checkpoint_dir
+):
+    """A BatchGetJob call that fails as a whole with ResourceNotFoundException, for example
+    because the queue is gone, says nothing about each job, so every tracked job stays."""
+    tracked = {"job-0123456789abcdefabcdefabcdefab04": 1, "job-0123456789abcdefabcdefabcdefab05": 2}
+    failed_jobs_file = os.path.join(
+        checkpoint_dir, f"{MOCK_QUEUE_ID}_ignore-storage-profiles_failed_jobs.json"
+    )
+    with open(failed_jobs_file, "w") as f:
+        json.dump(tracked, f)
+
+    deadline_mock.search_jobs = mock_search_jobs_for_set(MOCK_FARM_ID, MOCK_QUEUE_ID, [])
+    deadline_mock.batch_get_job = MagicMock(
+        side_effect=botocore.exceptions.ClientError(
+            {"Error": {"Code": "ResourceNotFoundException", "Message": "no queue"}},
+            "BatchGetJob",
+        )
+    )
+
+    with freeze_time(ISO_FREEZE_TIME):
+        result = CliRunner().invoke(
+            main,
+            [
+                "queue",
+                "sync-output",
+                "--ignore-storage-profiles",
+                "--bootstrap-lookback-minutes",
+                "120",
+                "--farm-id",
+                MOCK_FARM_ID,
+                "--queue-id",
+                MOCK_QUEUE_ID,
+                "--checkpoint-dir",
+                checkpoint_dir,
+            ],
+        )
+
+    assert result.exit_code == 0, result.output
+    assert deadline_mock.batch_get_job.call_count == 1
+    with open(failed_jobs_file) as f:
+        assert json.load(f) == tracked
 
 
 class TestFailedJobsTrackerDurability:

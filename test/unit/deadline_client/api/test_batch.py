@@ -1,6 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
-"""Tests for the private ``deadline_batch`` helper."""
+"""Tests for the public ``deadline_batch`` context."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 
 import boto3
 import pytest
-from botocore.exceptions import ClientError, EndpointConnectionError
+from botocore.exceptions import ClientError, EndpointConnectionError, ParamValidationError
 
 from deadline.client.api._batch import (
     MISSING_FROM_RESPONSE,
@@ -16,6 +16,7 @@ from deadline.client.api._batch import (
     BatchErrors,
     deadline_batch,
     error_code,
+    error_message,
     gather_batch_results,
 )
 
@@ -51,6 +52,10 @@ def sleeps(monkeypatch) -> list[float]:
 
 def _batch(client, **kwargs):
     return deadline_batch(client, farm_id=MOCK_FARM_ID, queue_id=MOCK_QUEUE_ID, **kwargs)
+
+
+def _job_ids(job_id: str) -> dict:
+    return {"farmId": MOCK_FARM_ID, "queueId": MOCK_QUEUE_ID, "jobId": job_id}
 
 
 def _batch_sizes(method) -> list[int]:
@@ -215,7 +220,7 @@ def test_transient_item_errors_are_retried(sleeps):
     assert client.batch_get_job.call_count == 2
 
 
-def test_transient_item_error_that_outlasts_the_retries_is_raised():
+def test_transient_item_error_that_outlasts_the_retries_is_raised(sleeps):
     client = _client()
     client.batch_get_job.side_effect = lambda identifiers: {
         "jobs": [],
@@ -225,6 +230,47 @@ def test_transient_item_error_that_outlasts_the_retries_is_raised():
         job = batch.get_job(JOB_IDS[0])
     assert error_code(job.exception()) == "ThrottlingException"
     assert client.batch_get_job.call_count == 3
+    assert sleeps == [0.5, 1.0]
+
+
+@pytest.mark.parametrize("code", ["ThrottlingException", "InternalServerErrorException"])
+def test_each_transient_code_is_retried(code):
+    client = _client()
+    responses = iter([{"jobs": [], "errors": [{**_job_ids(JOB_IDS[0]), "code": code}]}, None])
+    client.batch_get_job.side_effect = lambda identifiers: (
+        next(responses) or _echo_jobs(identifiers)
+    )
+    with _batch(client) as batch:
+        job = batch.get_job(JOB_IDS[0])
+    assert job.result()["jobId"] == JOB_IDS[0]
+    assert client.batch_get_job.call_count == 2
+
+
+def test_retry_resends_only_the_transient_items():
+    client = _client()
+    ok, throttled, gone = JOB_IDS[:3]
+
+    def batch_get_job(identifiers):
+        job_ids = {i["jobId"] for i in identifiers}
+        if job_ids == {ok, throttled, gone}:
+            return {
+                "jobs": [{**_job_ids(ok), "name": ok}],
+                "errors": [
+                    {**_job_ids(throttled), "code": "ThrottlingException"},
+                    {**_job_ids(gone), "code": "ResourceNotFoundException"},
+                ],
+            }
+        if job_ids == {throttled}:
+            return _echo_jobs(identifiers)
+        raise AssertionError(f"Unexpected request for {job_ids}")
+
+    client.batch_get_job.side_effect = batch_get_job
+    with _batch(client) as batch:
+        futures = {job_id: batch.get_job(job_id) for job_id in (ok, throttled, gone)}
+    results, errors = gather_batch_results(futures)
+    assert set(results) == {ok, throttled}
+    assert error_code(errors[gone]) == "ResourceNotFoundException"
+    assert client.batch_get_job.call_count == 2
 
 
 @pytest.mark.parametrize(
@@ -241,15 +287,18 @@ def test_whole_call_error_goes_to_every_future_in_the_call(error):
         # Queueing the 100th request sends the batch, and queueing must not raise.
         futures = [batch.get_job(job_id) for job_id in JOB_IDS[:100]]
         assert all(f.done() for f in futures)
-    assert all(f.exception() is error and f.call_failed for f in futures)
+    assert all(type(f.exception()) is type(error) and f.call_failed for f in futures)
+    assert all(str(f.exception()) == str(error) for f in futures)
+    # Each future gets its own copy, so re-raising one doesn't grow another's traceback.
+    assert len({id(f.exception()) for f in futures}) == len(futures)
 
 
 def test_exception_in_the_block_drops_unsent_requests():
     client = _client()
-    with pytest.raises(RuntimeError, match="boom"):
-        with _batch(client) as batch:
-            update = batch.update_task(JOB_IDS[0], STEP_ID, TASK_ID, targetRunStatus="PENDING")
-            raise RuntimeError("boom")
+    batch = _batch(client).__enter__()
+    update = batch.update_task(JOB_IDS[0], STEP_ID, TASK_ID, targetRunStatus="PENDING")
+    error = RuntimeError("boom")
+    batch.__exit__(RuntimeError, error, None)
     assert client.batch_update_task.call_count == 0
     with pytest.raises(BatchCancelledError):
         update.result()
@@ -361,10 +410,73 @@ def test_max_attempts_must_be_positive():
         _batch(_client(), max_attempts=0)
 
 
+def _real_client():
+    client = boto3.client("deadline", region_name="us-west-2")
+    client.batch_update_task = MagicMock(return_value={"errors": []})
+    return client
+
+
+def test_invalid_request_raises_when_queued_and_others_still_send():
+    client = _real_client()
+    with _batch(client) as batch:
+        good = batch.update_task(JOB_IDS[0], STEP_ID, TASK_ID, targetRunStatus="PENDING")
+        with pytest.raises(ParamValidationError, match="targetRunStatu"):
+            batch.update_task(JOB_IDS[1], STEP_ID, TASK_ID, targetRunStatu="PENDING")
+    assert good.result() is None
+    assert [len(c.kwargs["tasks"]) for c in client.batch_update_task.call_args_list] == [1]
+
+
+@pytest.mark.parametrize("field", ["farmId", "queueId", "jobId", "taskId"])
+def test_update_fields_cannot_override_ids(field):
+    with _batch(_client()) as batch:
+        with pytest.raises(ValueError, match=field):
+            batch.update_task(
+                JOB_IDS[0], STEP_ID, TASK_ID, targetRunStatus="PENDING", **{field: "other"}
+            )
+        with pytest.raises(ValueError, match="farmId"):
+            batch.update_job(JOB_IDS[0], priority=1, farmId="farm-other")
+
+
+def test_whole_call_modeled_error_keeps_its_class_in_each_copy():
+    client = boto3.client("deadline", region_name="us-west-2")
+    denied = client.exceptions.AccessDeniedException(
+        {"Error": {"Code": "AccessDeniedException", "Message": "no"}}, "BatchGetJob"
+    )
+    client.batch_get_job = MagicMock(side_effect=denied)
+    with _batch(client) as batch:
+        futures = [batch.get_job(job_id) for job_id in JOB_IDS[:2]]
+    for future in futures:
+        with pytest.raises(client.exceptions.AccessDeniedException, match="no"):
+            future.result()
+    assert futures[0].exception() is not futures[1].exception()
+
+
+def test_validation_follows_the_client_parameter_validation_setting():
+    from botocore.config import Config
+
+    client = boto3.client(
+        "deadline", region_name="us-west-2", config=Config(parameter_validation=False)
+    )
+    client.batch_update_task = MagicMock(return_value={"errors": []})
+    with _batch(client) as batch:
+        update = batch.update_task(JOB_IDS[0], STEP_ID, TASK_ID, newerField="x")
+    assert update.result() is None
+
+
+def test_error_message_reads_client_errors_and_others():
+    client_error = ClientError({"Error": {"Code": "X", "Message": "why"}}, "BatchGetJob")
+    assert error_message(client_error) == "why"
+    assert error_message(ValueError("plain")) == "plain"
+
+
 def test_public_names_are_exported_from_api():
     from deadline.client import api
 
     assert api.deadline_batch is deadline_batch
     assert api.gather_batch_results is gather_batch_results
-    for name in ("DeadlineBatch", "BatchFuture", "BatchErrors", "BatchCancelledError"):
+    assert api.error_code is error_code
+    assert api.error_message is error_message
+    assert api.MISSING_FROM_RESPONSE == MISSING_FROM_RESPONSE
+    for name in ("BatchFuture", "BatchErrors", "BatchCancelledError"):
         assert name in api.__all__
+    assert "DeadlineBatch" not in api.__all__
