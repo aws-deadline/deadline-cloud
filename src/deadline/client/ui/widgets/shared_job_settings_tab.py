@@ -63,7 +63,7 @@ def _priority_level_name(priority: int) -> str:
 class _PrioritySlider(QSlider):
     """A slider that ignores the scroll wheel unless it has keyboard focus.
 
-    Without this, scrolling the settings tab while the pointer passes over the
+    Without this, scrolling the submitter page while the pointer passes over the
     slider would silently change the job's priority.
     """
 
@@ -379,6 +379,7 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         self.priority_slider.valueChanged.connect(self.priority_box.setValue)
         self.priority_box.valueChanged.connect(self.priority_slider.setValue)
         self.priority_box.valueChanged.connect(self._update_priority_level_label)
+        self._update_priority_level_label(self.priority_box.value())
         priority_layout = QHBoxLayout()
         priority_layout.addWidget(self.priority_slider, stretch=1)
         priority_layout.addWidget(self.priority_box)
@@ -434,18 +435,24 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         # Settings most artists don't need to change are collapsed by default. The
         # section opens on its own when a value differs from the default, so a
         # non-default setting is never hidden from the user.
-        self.advanced_section = ExpandableSection(tr("Additional job properties"), parent=self)
-        advanced_content = QWidget()
-        advanced_layout = QFormLayout(advanced_content)
-        advanced_layout.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
-        advanced_layout.addRow(self.initial_status_box_label, self.initial_status_box)
-        advanced_layout.addRow(
+        self.additional_properties_section = ExpandableSection(
+            tr("Additional job properties"), parent=self
+        )
+        additional_properties_content = QWidget()
+        additional_properties_layout = QFormLayout(additional_properties_content)
+        additional_properties_layout.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        additional_properties_layout.addRow(self.initial_status_box_label, self.initial_status_box)
+        additional_properties_layout.addRow(
             self.max_failed_tasks_count_box_label, self.max_failed_tasks_count_box
         )
-        advanced_layout.addRow(self.max_retries_per_task_box_label, self.max_retries_per_task_box)
-        advanced_layout.addRow(self.max_worker_count_box_label, self.max_worker_count_layout)
-        self.advanced_section.set_content(advanced_content)
-        self.layout.addRow(self.advanced_section)
+        additional_properties_layout.addRow(
+            self.max_retries_per_task_box_label, self.max_retries_per_task_box
+        )
+        additional_properties_layout.addRow(
+            self.max_worker_count_box_label, self.max_worker_count_layout
+        )
+        self.additional_properties_section.set_content(additional_properties_content)
+        self.layout.addRow(self.additional_properties_section)
 
     def add_rows_after_priority(self, rows: List[tuple[QWidget, QWidget]]) -> None:
         """Insert (label, field) rows directly below Priority, in order."""
@@ -456,7 +463,7 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
     def _update_priority_level_label(self, value: int):
         self.priority_level_label.setText(_priority_level_name(value))
 
-    def _expand_advanced_if_non_default(self):
+    def _expand_additional_properties_if_non_default(self):
         """Open the Additional job properties section if any setting in it isn't the default.
 
         The failed-task and retry defaults are the workstation's configured settings.
@@ -469,7 +476,7 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
             or self.max_retries_per_task_box.value()
             != int(get_setting("settings.max_retries_per_task"))
         ):
-            self.advanced_section.set_expanded(True)
+            self.additional_properties_section.set_expanded(True)
 
     def limited_max_worker_count_radio_button_toggled(self, state):
         """
@@ -519,8 +526,7 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         self.max_worker_count_box.setEnabled(has_limited_max_worker_count)
         if has_limited_max_worker_count:
             self.max_worker_count_box.setValue(settings.max_worker_count)
-        self._update_priority_level_label(self.priority_box.value())
-        self._expand_advanced_if_non_default()
+        self._expand_additional_properties_if_non_default()
 
     def set_parameter_value(self, parameter: dict[str, Any]):
         """
@@ -550,7 +556,7 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
                 self.max_worker_count_box.setValue(parameter["value"])
         else:
             raise KeyError(parameter_name)
-        self._expand_advanced_if_non_default()
+        self._expand_additional_properties_if_non_default()
 
     def get_parameters(self):
         """

@@ -23,16 +23,11 @@ class TestSubmitterOpens:
     def test_job_name_displayed(self, gui_submit: SubmitterDialog):
         assert gui_submit.job_name == "Test Render Job"
 
-    def test_has_tabs(self, gui_submit: SubmitterDialog):
-        tab_group = gui_submit.locator("tab_group")
-        assert tab_group.exists()
-        for tab_name in (
-            "Shared job settings",
-            "Job-specific settings",
-            "Job attachments",
-            "Host requirements",
-        ):
-            assert gui_submit.tab_exists(tab_name), f"Tab {tab_name!r} not found"
+    def test_is_one_page_with_collapsed_sections(self, gui_submit: SubmitterDialog):
+        assert not gui_submit.locator("tab_group").exists(), "The submitter should have no tabs"
+        for title in ("Additional job properties", "Job attachments", "Host requirements"):
+            assert gui_submit.section_exists(title), f"Section {title!r} not found"
+        assert gui_submit.locator('group[name="Job-specific settings"]').exists()
 
     def test_has_submit_and_export_buttons(self, gui_submit: SubmitterDialog):
         assert gui_submit.button("Submit").exists()

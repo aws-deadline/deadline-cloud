@@ -7,7 +7,14 @@ from unittest.mock import patch
 
 import pytest
 
-from deadline.client.ui.widgets.shared_job_settings_tab import SharedJobPropertiesWidget
+from qtpy.QtCore import QPoint, QPointF, Qt  # type: ignore[attr-defined]
+from qtpy.QtGui import QWheelEvent  # type: ignore[attr-defined]
+from qtpy.QtWidgets import QLabel, QLineEdit
+
+from deadline.client.ui.widgets.shared_job_settings_tab import (
+    SharedJobPropertiesWidget,
+    _priority_level_name,
+)
 
 
 @dataclass
@@ -123,7 +130,7 @@ class TestRefreshUI:
         assert widget.priority_box.value() == 75
         assert widget.limited_max_worker_count.isChecked()
         assert widget.max_worker_count_box.value() == 8
-        assert not widget.max_worker_count_box.isHidden()
+        assert widget.max_worker_count_box.isEnabled()
 
     def test_unlimited_max_worker_count(self, widget):
         """refresh_ui with max_worker_count=-1 selects unlimited radio."""
@@ -132,7 +139,7 @@ class TestRefreshUI:
 
         assert widget.unlimited_max_worker_count.isChecked()
         assert not widget.limited_max_worker_count.isChecked()
-        assert widget.max_worker_count_box.isHidden()
+        assert not widget.max_worker_count_box.isEnabled()
 
     def test_handles_missing_attributes(self, qtbot):
         """refresh_ui falls back to defaults when settings lack attributes."""
@@ -252,14 +259,14 @@ class TestSetParameterValue:
         widget.set_parameter_value({"name": "deadline:maxWorkerCount", "value": -1})
         assert widget.unlimited_max_worker_count.isChecked()
         assert not widget.limited_max_worker_count.isChecked()
-        assert widget.max_worker_count_box.isHidden()
+        assert not widget.max_worker_count_box.isEnabled()
 
     def test_set_max_worker_count_positive(self, widget):
         """set_parameter_value with positive value selects limited and sets spinbox."""
         widget.set_parameter_value({"name": "deadline:maxWorkerCount", "value": 12})
         assert widget.limited_max_worker_count.isChecked()
         assert not widget.unlimited_max_worker_count.isChecked()
-        assert not widget.max_worker_count_box.isHidden()
+        assert widget.max_worker_count_box.isEnabled()
         assert widget.max_worker_count_box.value() == 12
 
     def test_unknown_parameter_raises_key_error(self, widget):
@@ -317,28 +324,185 @@ class TestUpdateSettings:
 
 
 class TestRadioButtonToggle:
-    def test_limited_shows_spinbox(self, widget):
-        """Selecting limited radio button shows the max worker count spinbox."""
+    def test_limited_enables_spinbox(self, widget):
+        """Selecting "Limit workers to" enables the worker limit spinbox."""
         widget.limited_max_worker_count.setChecked(True)
-        assert not widget.max_worker_count_box.isHidden()
+        assert widget.max_worker_count_box.isEnabled()
 
-    def test_unlimited_hides_spinbox(self, widget):
-        """Selecting unlimited radio button hides the max worker count spinbox."""
-        # First select limited to show the spinbox
+    def test_unlimited_disables_spinbox(self, widget):
+        """Selecting "Use all available workers" disables the worker limit spinbox."""
+        # First select limited to enable the spinbox
         widget.limited_max_worker_count.setChecked(True)
-        assert not widget.max_worker_count_box.isHidden()
+        assert widget.max_worker_count_box.isEnabled()
 
         # Then switch to unlimited
         widget.unlimited_max_worker_count.setChecked(True)
-        assert widget.max_worker_count_box.isHidden()
+        assert not widget.max_worker_count_box.isEnabled()
 
     def test_toggle_back_and_forth(self, widget):
-        """Toggling between limited and unlimited correctly shows/hides spinbox."""
+        """Toggling between limited and unlimited enables/disables the spinbox."""
         widget.limited_max_worker_count.setChecked(True)
-        assert not widget.max_worker_count_box.isHidden()
+        assert widget.max_worker_count_box.isEnabled()
 
         widget.unlimited_max_worker_count.setChecked(True)
-        assert widget.max_worker_count_box.isHidden()
+        assert not widget.max_worker_count_box.isEnabled()
 
         widget.limited_max_worker_count.setChecked(True)
+        assert widget.max_worker_count_box.isEnabled()
+
+
+class TestPrioritySlider:
+    def test_slider_and_spinbox_stay_in_sync(self, widget):
+        """Moving the slider updates the spin box, and typing a value moves the slider."""
+        widget.priority_slider.setValue(70)
+        assert widget.priority_box.value() == 70
+
+        widget.priority_box.setValue(15)
+        assert widget.priority_slider.value() == 15
+
+    def test_slider_range_matches_spinbox(self, widget):
+        assert widget.priority_slider.minimum() == 0
+        assert widget.priority_slider.maximum() == 100
+
+    @pytest.mark.parametrize(
+        "priority, level",
+        [
+            (0, "Lowest"),
+            (19, "Lowest"),
+            (20, "Low"),
+            (39, "Low"),
+            (40, "Medium"),
+            (49, "Medium"),
+            (50, "Default"),
+            (51, "Medium"),
+            (60, "Medium"),
+            (61, "High"),
+            (80, "High"),
+            (81, "Highest"),
+            (100, "Highest"),
+        ],
+    )
+    def test_level_name(self, priority, level):
+        assert _priority_level_name(priority) == level
+
+    def test_level_label_follows_value(self, widget):
+        """The read-only level label updates as the priority changes."""
+        assert widget.priority_level_label.text() == "Default"
+        widget.priority_slider.setValue(90)
+        assert widget.priority_level_label.text() == "Highest"
+        widget.set_parameter_value({"name": "deadline:priority", "value": 10})
+        assert widget.priority_level_label.text() == "Lowest"
+
+    def test_level_label_set_when_initial_priority_is_zero(self, qtbot):
+        """A priority of 0 emits no valueChanged from a fresh spin box; the label is still set."""
+        w = SharedJobPropertiesWidget(initial_settings=MockSettings(priority=0))
+        qtbot.addWidget(w)
+        assert w.priority_level_label.text() == "Lowest"
+
+    def _wheel_up(self, widget):
+        center = QPointF(widget.rect().center())
+        global_pos = QPointF(widget.mapToGlobal(widget.rect().center()))
+        event = QWheelEvent(
+            center,
+            global_pos,
+            QPoint(0, 0),
+            QPoint(0, 120),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        widget.wheelEvent(event)
+        return event
+
+    def test_wheel_ignored_without_focus(self, widget):
+        """Scrolling over an unfocused slider doesn't change priority and passes the event on."""
+        widget.priority_slider.clearFocus()
+        event = self._wheel_up(widget.priority_slider)
+        assert widget.priority_box.value() == 50
+        assert not event.isAccepted()
+
+    def test_wheel_changes_value_with_focus(self, qtbot, widget):
+        widget.show()
+        widget.activateWindow()
+        widget.priority_slider.setFocus()
+        qtbot.waitUntil(widget.priority_slider.hasFocus)
+        self._wheel_up(widget.priority_slider)
+        assert widget.priority_box.value() != 50
+
+
+class TestAdditionalJobProperties:
+    def test_collapsed_by_default(self, widget):
+        assert not widget.additional_properties_section.is_expanded()
+
+    def test_holds_advanced_rows(self, widget):
+        """Initial state, failed tasks, retries, and worker limit live in the section."""
+        content = widget.additional_properties_section._content
+        assert content is not None
+        for control in (
+            widget.initial_status_box,
+            widget.max_failed_tasks_count_box,
+            widget.max_retries_per_task_box,
+            widget.max_worker_count_box,
+            widget.unlimited_max_worker_count,
+        ):
+            assert content.isAncestorOf(control)
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"initial_status": "SUSPENDED"},
+            {"max_worker_count": 4},
+            {"max_failed_tasks_count": 3},
+            {"max_retries_per_task": 9},
+        ],
+    )
+    def test_refresh_ui_expands_for_non_default(self, qtbot, overrides):
+        w = SharedJobPropertiesWidget(initial_settings=MockSettings(**overrides))
+        qtbot.addWidget(w)
+        assert w.additional_properties_section.is_expanded()
+
+    @pytest.mark.parametrize(
+        "parameter",
+        [
+            {"name": "deadline:targetTaskRunStatus", "value": "SUSPENDED"},
+            {"name": "deadline:maxWorkerCount", "value": 2},
+            {"name": "deadline:maxFailedTasksCount", "value": 1},
+            {"name": "deadline:maxRetriesPerTask", "value": 0},
+        ],
+    )
+    def test_set_parameter_value_expands_for_non_default(self, widget, parameter):
+        widget.set_parameter_value(parameter)
+        assert widget.additional_properties_section.is_expanded()
+
+    def test_default_values_keep_it_collapsed(self, widget):
+        widget.set_parameter_value({"name": "deadline:priority", "value": 90})
+        widget.set_parameter_value({"name": "deadline:targetTaskRunStatus", "value": "READY"})
+        assert not widget.additional_properties_section.is_expanded()
+
+
+class TestWorkerLimitWording:
+    def test_labels(self, widget):
+        assert widget.max_worker_count_box_label.text() == "Worker limit"
+        assert widget.unlimited_max_worker_count.text() == "Use all available workers"
+        assert widget.limited_max_worker_count.text() == "Limit workers to"
+        assert "doesn't add workers" in widget.max_worker_count_box_label.toolTip()
+
+    def test_spinbox_disabled_when_unlimited(self, widget):
+        assert widget.unlimited_max_worker_count.isChecked()
+        assert not widget.max_worker_count_box.isEnabled()
         assert not widget.max_worker_count_box.isHidden()
+
+
+class TestAddRowsAfterPriority:
+    def test_rows_insert_below_priority_in_order(self, widget):
+        first, second = QLabel("First"), QLabel("Second")
+        widget.add_rows_after_priority([(first, QLineEdit()), (second, QLineEdit())])
+
+        def row_of(label):
+            row, _role = widget.layout.getWidgetPosition(label)
+            return row
+
+        priority_row = row_of(widget.priority_box_label)
+        assert row_of(first) == priority_row + 1
+        assert row_of(second) == priority_row + 2
