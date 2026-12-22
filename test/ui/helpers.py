@@ -386,21 +386,21 @@ class DeadlineApp:
         """True if any element in the tree has *needle* in its name or value."""
         return needle in self._app.dump()
 
-    def _tab_locator(self, tab_name: str) -> xa11y.Locator:
-        # Qt exposes tabs as ``radio_button`` on macOS and ``page_tab`` or
-        # ``tab`` on Linux/Windows. Comma alternation matches all variants.
-        return self.locator(
-            f'radio_button[name="{tab_name}"], page_tab[name="{tab_name}"], tab[name="{tab_name}"]'
-        )
+    def _section_locator(self, title: str) -> xa11y.Locator:
+        # A collapsible section header is a checkable tool button, which Qt exposes
+        # as a check box named after the section title.
+        return self.locator(f'check_box[name="{title}"]')
 
-    def tab_exists(self, tab_name: str) -> bool:
-        return self._tab_locator(tab_name).exists()
+    def section_exists(self, title: str) -> bool:
+        return self._section_locator(title).exists()
 
-    def activate_tab(self, tab_name: str) -> None:
-        loc = self._tab_locator(tab_name)
+    def expand_section(self, title: str) -> None:
+        """Open a collapsible section, if it isn't open already."""
+        loc = self._section_locator(title)
         if not loc.exists():
-            raise AssertionError(f"Tab {tab_name!r} not found via any role")
-        loc.press()
+            raise AssertionError(f"Section {title!r} not found")
+        if loc.element().checked != "on":
+            loc.toggle()
 
     @property
     def dialog_name(self) -> str:
