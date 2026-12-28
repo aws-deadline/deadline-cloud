@@ -68,7 +68,8 @@ from ...job_attachments.progress_tracker import (
     ProgressReportMetadata,
 )
 from ._common import _cli_object_repr, sigint_handler
-from ._groups._batch_get import batch_get
+from ..api import BatchFuture, deadline_batch, gather_batch_results
+from ..api import error_code as _batch_error_code
 from ._sync_output_format import (
     _ENTRY_DETAIL_INDENT,
     _SyncOutputFormatter,
@@ -432,29 +433,14 @@ class CategorizedJobIds:
 
 def _batch_get_jobs(
     deadline: BaseClient, farm_id: str, queue_id: str, job_ids: list[str]
-) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+) -> dict[str, BatchFuture]:
     """Gets jobs with deadline:BatchGetJob, 100 per call.
 
-    Returns ``(jobs, errors)``, both keyed by job id. Jobs have the deadline:GetJob shape, and
-    ``errors`` holds the BatchGetJob error entry for each job that wasn't returned.
+    Returns a resolved future for each job id, whose result is the job in the deadline:GetJob
+    shape or raises the error GetJob would.
     """
-    jobs, errors = batch_get(
-        deadline=deadline,
-        operation="batch_get_job",
-        identifiers=[
-            {"farmId": farm_id, "queueId": queue_id, "jobId": job_id} for job_id in job_ids
-        ],
-        key_fn=lambda item: item["jobId"],
-        items_field="jobs",
-        id_fields=("farmId", "queueId", "jobId"),
-    )
-    for job in jobs.values():
-        job.pop("farmId", None)
-        job.pop("queueId", None)
-    errors_by_job = {error["jobId"]: error for error in errors if "jobId" in error}
-    for job_id in set(job_ids) - jobs.keys() - errors_by_job.keys():
-        errors_by_job[job_id] = {"jobId": job_id, "code": "MissingFromResponse", "message": ""}
-    return jobs, errors_by_job
+    with deadline_batch(deadline, farm_id=farm_id, queue_id=queue_id) as batch:
+        return {job_id: batch.get_job(job_id) for job_id in job_ids}
 
 
 def _categorize_jobs_in_checkpoint(
@@ -627,18 +613,12 @@ def _categorize_jobs_in_checkpoint(
         job_id for job_id in new_job_ids if "attachments" not in download_candidate_jobs[job_id]
     )
     if job_ids_to_fetch:
-        fetched_jobs, fetch_errors = _batch_get_jobs(deadline, farm_id, queue_id, job_ids_to_fetch)
-        if fetch_errors:
-            error = fetch_errors[min(fetch_errors)]
-            code = error.get("code", "")
-            raise deadline.exceptions.from_code(code)(
-                {"Error": {"Code": code, "Message": error.get("message") or error["jobId"]}},
-                "BatchGetJob",
-            )
+        fetched_jobs = _batch_get_jobs(deadline, farm_id, queue_id, job_ids_to_fetch)
         for job_id in job_ids_to_fetch:
+            job = fetched_jobs[job_id].result()
             dc_job = download_candidate_jobs[job_id]
-            dc_job["attachments"] = fetched_jobs[job_id].get("attachments")
-            dc_job["storageProfileId"] = fetched_jobs[job_id].get("storageProfileId")
+            dc_job["attachments"] = job.get("attachments")
+            dc_job["storageProfileId"] = job.get("storageProfileId")
 
     # Process all the jobs that are new
     for job_id in new_job_ids:
@@ -908,34 +888,20 @@ def _hold_sessions_with_unfinished_tasks(
             f" this queue and run again.\n{service_message}"
         )
 
-    # Tasks that come back with an error are absent here, so they hold their session.
-    try:
-        tasks, task_errors = batch_get(
-            deadline=deadline_client,
-            operation="batch_get_task",
-            identifiers=[
-                {
-                    "farmId": farm_id,
-                    "queueId": queue_id,
-                    "jobId": job_id,
-                    "stepId": step_id,
-                    "taskId": task_id,
-                }
-                for job_id, step_id, task_id in sorted(task_refs)
-            ],
-            key_fn=lambda item: (item["jobId"], item["taskId"]),
-            items_field="tasks",
-            id_fields=("farmId", "queueId", "jobId", "stepId", "taskId"),
-        )
-    except ClientError as e:
-        if e.response.get("Error", {}).get("Code") == "AccessDeniedException":
-            raise missing_permission(str(e)) from e
-        raise
+    with deadline_batch(deadline_client, farm_id=farm_id, queue_id=queue_id) as batch:
+        task_futures = {
+            (job_id, task_id): batch.get_task(job_id, step_id, task_id)
+            for job_id, step_id, task_id in sorted(task_refs)
+        }
+        # Tasks that come back with an error are absent here, so they hold their session.
+        tasks, task_errors = gather_batch_results(task_futures)
 
-    # Retrying wouldn't help without the permission, and every job would hit the retry cap.
-    denied = next((e for e in task_errors if e.get("code") == "AccessDeniedException"), None)
-    if denied is not None:
-        raise missing_permission(f"BatchGetTask: {denied.get('message', '')}")
+    for key, error in task_errors.items():
+        # Retrying wouldn't help without the permission, and every job would hit the retry cap.
+        if _batch_error_code(error) == "AccessDeniedException":
+            raise missing_permission(str(error)) from error
+        if task_futures[key].call_failed:
+            raise error
 
     for job_id, _, task_id in task_refs:
         task = tasks.get((job_id, task_id))
@@ -1693,21 +1659,24 @@ def _incremental_output_download(
         jobs_not_found: set[str] = set()
         job_ids_to_fetch = sorted(previously_failed_job_ids - download_candidate_jobs.keys())
         try:
-            fetched_jobs, fetch_errors = _batch_get_jobs(
-                deadline, farm_id, queue_id, job_ids_to_fetch
-            )
+            fetched_jobs = _batch_get_jobs(deadline, farm_id, queue_id, job_ids_to_fetch)
         except Exception:
             # Unexpected error — leave every job in the tracker to retry next run
-            fetched_jobs, fetch_errors = {}, {}
-        for job_id, job in fetched_jobs.items():
-            injected_job = _datetimes_to_str(job)
-            # Normalize the attachments/storageProfileId keys so downstream
-            # categorization can index them directly (and skip a redundant BatchGetJob).
-            injected_job.setdefault("attachments", job.get("attachments"))
-            injected_job.setdefault("storageProfileId", job.get("storageProfileId"))
-            download_candidate_jobs[job_id] = injected_job
-        for job_id, error in fetch_errors.items():
-            if error.get("code") == "ResourceNotFoundException":
+            fetched_jobs = {}
+        for job_id, job_future in fetched_jobs.items():
+            error = job_future.exception()
+            if error is None:
+                job = job_future.result()
+                injected_job = _datetimes_to_str(job)
+                # Normalize the attachments/storageProfileId keys so downstream
+                # categorization can index them directly (and skip a redundant BatchGetJob).
+                injected_job.setdefault("attachments", job.get("attachments"))
+                injected_job.setdefault("storageProfileId", job.get("storageProfileId"))
+                download_candidate_jobs[job_id] = injected_job
+            elif (
+                not job_future.call_failed
+                and _batch_error_code(error) == "ResourceNotFoundException"
+            ):
                 # Job was deleted — remove from tracker to stop retrying
                 jobs_not_found.add(job_id)
             # All other errors (throttling, network, auth) are transient — leave in tracker
