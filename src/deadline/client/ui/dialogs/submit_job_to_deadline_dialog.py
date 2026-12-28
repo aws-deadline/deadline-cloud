@@ -599,13 +599,16 @@ class SubmitJobToDeadlineDialog(QDialog):
         container.setContentsMargins(0, 6, 0, 0)
         section.set_content(container)
         section.setContentsMargins(11, 4, 11, 4)
-        # Measure on the next event-loop pass, once the shown/hidden content has been
-        # laid out; the layouts' cached minimum sizes are stale until then.
-        section.toggled.connect(lambda _expanded: QTimer.singleShot(0, self._fit_width_to_page))
+        section.toggled.connect(self._schedule_fit_width_to_page)
         # Above the trailing stretch once the page is built (sections added later
         # by a submitter), so the stretch stays last.
         self.page_layout.insertWidget(self.page_layout.count() - self._page_stretch_count, section)
         return section
+
+    def _schedule_fit_width_to_page(self, _expanded: bool) -> None:
+        # Measure on the next event-loop pass, once the shown/hidden content has been
+        # laid out; the layouts' cached minimum sizes are stale until then.
+        QTimer.singleShot(0, self._fit_width_to_page)
 
     def _fit_width_to_page(self) -> None:
         """Keep the dialog at least as wide as the page's open sections need.
