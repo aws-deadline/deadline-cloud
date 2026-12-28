@@ -22,6 +22,7 @@ from urllib.parse import urlparse as _urlparse
 
 import botocore.loaders
 import botocore.session
+import yaml as _yaml
 from botocore.exceptions import ClientError
 from botocore.model import ServiceModel
 from botocore.validate import ParamValidator
@@ -85,6 +86,7 @@ class MockDeadlineBackend:
         self.sessions: dict[tuple, dict] = {}
         self.session_actions: dict[tuple, dict] = {}
         self.storage_profiles: dict[tuple, dict] = {}
+        self.queue_environments: dict[tuple, dict] = {}  # (farmId, queueId, queueEnvironmentId)
         self.monitors: dict[str, dict] = {}  # monitorId -> monitor
         self.call_counts: dict[str, int] = {}
         self.batch_call_sizes: dict[str, list[int]] = {}
@@ -108,6 +110,7 @@ class MockDeadlineBackend:
         self.sessions.clear()
         self.session_actions.clear()
         self.monitors.clear()
+        self.queue_environments.clear()
         self.call_counts.clear()
         self.batch_call_sizes.clear()
         self._job_environments.clear()
@@ -467,7 +470,65 @@ class MockDeadlineBackend:
         self._validate("ListQueueEnvironments", params)
         if (farmId, queueId) not in self.queues:
             raise _resource_not_found("queue", queueId, "ListQueueEnvironments")
-        return {"environments": []}
+        return {
+            "environments": [
+                {key: env[key] for key in ("queueEnvironmentId", "name", "priority")}
+                for (f, q, _), env in self.queue_environments.items()
+                if (f, q) == (farmId, queueId)
+            ]
+        }
+
+    @route("POST", "/farms/{farmId}/queues/{queueId}/environments", "CreateQueueEnvironment")
+    def create_queue_environment(
+        self,
+        *,
+        farmId: str,
+        queueId: str,
+        priority: int,
+        templateType: str,
+        template: str,
+        **kwargs,
+    ) -> dict:
+        params = {
+            "farmId": farmId,
+            "queueId": queueId,
+            "priority": priority,
+            "templateType": templateType,
+            "template": template,
+            **kwargs,
+        }
+        self._validate("CreateQueueEnvironment", params)
+        if (farmId, queueId) not in self.queues:
+            raise _resource_not_found("queue", queueId, "CreateQueueEnvironment")
+        loaded = _json.loads(template) if templateType == "JSON" else _yaml.safe_load(template)
+        env_id = self._gen_id("queueenv")
+        self.queue_environments[(farmId, queueId, env_id)] = {
+            "queueEnvironmentId": env_id,
+            "name": loaded["environment"]["name"],
+            "priority": priority,
+            "templateType": templateType,
+            "template": template,
+            "createdAt": self._now(),
+            "createdBy": "mock-user",
+        }
+        return {"queueEnvironmentId": env_id}
+
+    @route(
+        "GET",
+        "/farms/{farmId}/queues/{queueId}/environments/{queueEnvironmentId}",
+        "GetQueueEnvironment",
+    )
+    def get_queue_environment(self, *, farmId: str, queueId: str, queueEnvironmentId: str) -> dict:
+        self._validate(
+            "GetQueueEnvironment",
+            {"farmId": farmId, "queueId": queueId, "queueEnvironmentId": queueEnvironmentId},
+        )
+        key = (farmId, queueId, queueEnvironmentId)
+        if key not in self.queue_environments:
+            raise _resource_not_found(
+                "queue-environment", queueEnvironmentId, "GetQueueEnvironment"
+            )
+        return {"queueId": queueId, **self.queue_environments[key]}
 
     @route("GET", "/farms/{farmId}/queues/{queueId}/user-roles", "AssumeQueueRoleForUser")
     def assume_queue_role_for_user(self, *, farmId: str, queueId: str) -> dict:

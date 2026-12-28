@@ -52,6 +52,43 @@ class TestMockDeadlineBackend:
         queue = backend.get_queue(farmId=farm["farmId"], queueId=result["queueId"])
         assert queue["displayName"] == "Test Queue"
 
+    def test_create_list_and_get_queue_environment(self):
+        backend = MockDeadlineBackend()
+        farm_id = backend.create_farm(displayName="Test Farm")["farmId"]
+        queue_id = backend.create_queue(farmId=farm_id, displayName="Test Queue")["queueId"]
+        other_queue_id = backend.create_queue(farmId=farm_id, displayName="Other")["queueId"]
+        template = (
+            "specificationVersion: environment-2023-09\n"
+            "environment:\n"
+            "  name: Conda\n"
+            "  script: {actions: {onEnter: {command: echo}}}\n"
+        )
+        env_id = backend.create_queue_environment(
+            farmId=farm_id, queueId=queue_id, priority=1, templateType="YAML", template=template
+        )["queueEnvironmentId"]
+
+        listed = backend.list_queue_environments(farmId=farm_id, queueId=queue_id)
+        assert listed["environments"] == [
+            {"queueEnvironmentId": env_id, "name": "Conda", "priority": 1}
+        ]
+        assert backend.list_queue_environments(farmId=farm_id, queueId=other_queue_id) == {
+            "environments": []
+        }
+        env = backend.get_queue_environment(
+            farmId=farm_id, queueId=queue_id, queueEnvironmentId=env_id
+        )
+        assert env["template"] == template
+        assert env["templateType"] == "YAML"
+
+    def test_get_missing_queue_environment(self):
+        backend = MockDeadlineBackend()
+        farm_id = backend.create_farm(displayName="Test Farm")["farmId"]
+        queue_id = backend.create_queue(farmId=farm_id, displayName="Test Queue")["queueId"]
+        with pytest.raises(ClientError, match="ResourceNotFoundException"):
+            backend.get_queue_environment(
+                farmId=farm_id, queueId=queue_id, queueEnvironmentId="queueenv-" + "f" * 32
+            )
+
     def test_create_and_get_job(self):
         backend = MockDeadlineBackend()
         farm = backend.create_farm(displayName="Test Farm")
