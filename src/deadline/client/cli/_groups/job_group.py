@@ -13,7 +13,7 @@ from pathlib import Path
 import os
 import re
 import sys
-from typing import Callable, Optional, Union
+from typing import Callable, Iterator, Optional, Union
 import datetime
 from typing import Any
 import textwrap
@@ -63,6 +63,7 @@ from .._common import (
 )
 from .._main import deadline as main
 from ._sigint_handler import SigIntHandler
+from .._prefetch import prefetch
 from ...api._session import get_default_client_config
 from .._timestamp_formatter import TimestampFormat, TimestampFormatter
 from ._job_helpers import (
@@ -484,78 +485,110 @@ def job_requeue_tasks(run_status: Optional[list[str]], **args):
         steps.extend(page["steps"])
 
     requeues: dict[tuple[str, str], BatchFuture] = {}
-    interrupted: Optional[BaseException] = None
     try:
         with deadline_batch(
             deadline_client_for_requeues, farm_id=farm_id, queue_id=queue_id
         ) as batch:
-            # For each step, requeue all the tasks matching the run statuses
-            for step in steps:
-                click.echo(f"\nStep: {step['name']} ({step['stepId']})")
-                step_task_count_to_requeue = sum(
-                    count
-                    for name, count in step["taskRunStatusCounts"].items()
-                    if name in run_status_set
+            # Listing the next page of tasks overlaps with sending the current requeues.
+            for step, tasks in prefetch(
+                _list_tasks_by_step(
+                    deadline_client, farm_id, queue_id, job_id, steps, run_status_set
                 )
-                summary_task_count_by_status = ", ".join(
-                    f"{count} {name} tasks"
-                    for name, count in step["taskRunStatusCounts"].items()
-                    if name in run_status_set and count != 0
-                )
-                summary_tasks_message = f"{step_task_count_to_requeue} total tasks"
-                if step_task_count_to_requeue == 0:
-                    click.echo("  Step has no tasks to requeue.")
+            ):
+                if tasks is None:
+                    _echo_step_requeue_summary(step, run_status_set)
                     continue
-                else:
-                    click.echo(
-                        f"  Requeuing an estimated {summary_tasks_message} ({summary_task_count_by_status})..."
-                    )
-
-                paginator = deadline_client.get_paginator("list_tasks")
-                for page in paginator.paginate(
-                    farmId=farm_id, queueId=queue_id, jobId=job_id, stepId=step["stepId"]
-                ):
-                    for task in page["tasks"]:
-                        if task["runStatus"].upper() in run_status_set:
-                            parameters = task.get("parameters", {})
-                            if parameters:
-                                task_summary = (
-                                    ",".join(
-                                        f"{param}={list(parameters[param].values())[0]}"
-                                        for param in parameters
-                                    )
-                                    + f" ({task['taskId']})"
+                for task in tasks:
+                    if task["runStatus"].upper() in run_status_set:
+                        parameters = task.get("parameters", {})
+                        if parameters:
+                            task_summary = (
+                                ",".join(
+                                    f"{param}={list(parameters[param].values())[0]}"
+                                    for param in parameters
                                 )
-                            else:
-                                task_summary = task["taskId"]
-                            click.echo(f"    {task['runStatus']} {task_summary}")
-                            # Requeue means to set the target run status to PENDING. If a task has no dependencies,
-                            # it will switch to READY immediately.
-                            requeues[(step["stepId"], task["taskId"])] = batch.update_task(
-                                job_id, step["stepId"], task["taskId"], targetRunStatus="PENDING"
+                                + f" ({task['taskId']})"
                             )
+                        else:
+                            task_summary = task["taskId"]
+                        click.echo(f"    {task['runStatus']} {task_summary}")
+                        # Requeue means to set the target run status to PENDING. If a task has no dependencies,
+                        # it will switch to READY immediately.
+                        requeues[(step["stepId"], task["taskId"])] = batch.update_task(
+                            job_id, step["stepId"], task["taskId"], targetRunStatus="PENDING"
+                        )
 
             # Checking every future here keeps the context from raising them as BatchErrors.
             gather_batch_results(requeues)
-    except BaseException as e:
-        # Report what was already requeued before re-raising.
-        interrupted = e
+    except BaseException:
+        # Report what was already requeued, for example after Ctrl-C, then re-raise.
+        _report_requeues(requeues, interrupted=True)
+        raise
+    _report_requeues(requeues, interrupted=False)
 
+
+def _step_task_count_to_requeue(step: dict, run_status_set: set[str]) -> int:
+    return sum(
+        count for name, count in step["taskRunStatusCounts"].items() if name in run_status_set
+    )
+
+
+def _list_tasks_by_step(
+    deadline_client: Any,
+    farm_id: str,
+    queue_id: str,
+    job_id: str,
+    steps: list[dict],
+    run_status_set: set[str],
+) -> Iterator[tuple[dict, Optional[list[dict]]]]:
+    """Yields ``(step, None)`` for each step, then ``(step, tasks)`` for each page of its tasks
+    when the step has tasks to requeue."""
+    for step in steps:
+        yield step, None
+        if _step_task_count_to_requeue(step, run_status_set) == 0:
+            continue
+        paginator = deadline_client.get_paginator("list_tasks")
+        for page in paginator.paginate(
+            farmId=farm_id, queueId=queue_id, jobId=job_id, stepId=step["stepId"]
+        ):
+            yield step, page["tasks"]
+
+
+def _echo_step_requeue_summary(step: dict, run_status_set: set[str]) -> None:
+    click.echo(f"\nStep: {step['name']} ({step['stepId']})")
+    step_task_count_to_requeue = _step_task_count_to_requeue(step, run_status_set)
+    if step_task_count_to_requeue == 0:
+        click.echo("  Step has no tasks to requeue.")
+        return
+    summary_task_count_by_status = ", ".join(
+        f"{count} {name} tasks"
+        for name, count in step["taskRunStatusCounts"].items()
+        if name in run_status_set and count != 0
+    )
+    click.echo(
+        f"  Requeuing an estimated {step_task_count_to_requeue} total tasks"
+        f" ({summary_task_count_by_status})..."
+    )
+
+
+def _report_requeues(requeues: dict[tuple[str, str], BatchFuture], interrupted: bool) -> None:
+    """Prints how many tasks were requeued. Raises for failed requeues unless the command was
+    interrupted, in which case the caller re-raises the interruption."""
     _, errors = gather_batch_results(requeues)
     not_sent = {key for key, error in errors.items() if isinstance(error, BatchCancelledError)}
     failures = {key: error for key, error in errors.items() if key not in not_sent}
     click.echo(f"\nRequeued a total of {len(requeues) - len(errors)} tasks.")
-    if interrupted is not None:
-        if not_sent:
-            click.echo(
-                f"{len(not_sent)} listed tasks were not sent, or were sent without a response.",
-                err=True,
-            )
+    if not interrupted:
         if failures:
-            click.echo(_requeue_failures_message(requeues, failures), err=True)
-        raise interrupted
+            raise DeadlineOperationError(_requeue_failures_message(requeues, failures))
+        return
+    if not_sent:
+        click.echo(
+            f"{len(not_sent)} listed tasks were not sent, or were sent without a response.",
+            err=True,
+        )
     if failures:
-        raise DeadlineOperationError(_requeue_failures_message(requeues, failures))
+        click.echo(_requeue_failures_message(requeues, failures), err=True)
 
 
 def _requeue_failures_message(
