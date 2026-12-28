@@ -558,6 +558,27 @@ class TestOpenJDParametersWidget:
         assert len(groups) == 1
         assert groups[0].title() == "Resolution"
 
+    def test_rebuild_before_deferred_delete_keeps_grouped_controls(self, qtbot):
+        """A second rebuild before Qt deletes the first build's group still shows its controls."""
+        from deadline.client.ui.widgets.openjd_parameters_widget import _JobTemplateGroupLayout
+
+        widget = OpenJDParametersWidget(parameter_definitions=_grouped_params())
+        qtbot.addWidget(widget)
+
+        # No event processing in between, so the old group box is still a child.
+        widget.rebuild_ui(parameter_definitions=_grouped_params())
+
+        layout = widget.layout()
+        assert layout is not None
+        groups_in_layout = [
+            group
+            for group in widget.findChildren(_JobTemplateGroupLayout)  # type: ignore[arg-type]
+            if layout.indexOf(group) >= 0
+        ]
+        assert len(groups_in_layout) == 1
+        for control in widget.controls.values():
+            assert groups_in_layout[0].isAncestorOf(control)
+
     def test_colon_parameters_skipped(self, qtbot):
         """Verify parameters with ':' in name (like deadline:priority) are skipped."""
         params = [

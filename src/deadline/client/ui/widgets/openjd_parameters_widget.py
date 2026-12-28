@@ -154,6 +154,7 @@ class OpenJDParametersWidget(QWidget):
             self.async_loading_state = ""
 
         need_spacer = True
+        group_layouts: dict[str, _JobTemplateGroupLayout] = {}
 
         control_map = {
             ControlType.LINE_EDIT.name: _JobTemplateLineEditWidget,
@@ -203,11 +204,14 @@ class OpenJDParametersWidget(QWidget):
 
             if control_type_name != ControlType.HIDDEN.name:
                 if group_label:
-                    group_layout = self.findChild(_JobTemplateGroupLayout, group_label)
+                    # Look groups up in this build only: a previous build's group with the
+                    # same label is still a child until its deleteLater() runs.
+                    group_layout = group_layouts.get(group_label)
                     if not group_layout:
                         group_layout = _JobTemplateGroupLayout(self, group_label)
                         group_layout.setObjectName(group_label)
                         layout.addWidget(group_layout)
+                        group_layouts[group_label] = group_layout
                     group_layout.layout().addWidget(control)  # type: ignore[union-attr]
                 else:
                     layout.addWidget(control)
