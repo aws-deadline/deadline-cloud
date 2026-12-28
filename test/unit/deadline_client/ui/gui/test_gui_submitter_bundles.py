@@ -1139,6 +1139,14 @@ steps:
             assert reloaded["value"] == [[4], [], [5, 6]]
 
 
+def _set_screen_width(dialog, width: int) -> None:
+    """Give the dialog a screen of the given width. The offscreen platform's screen is
+    800px wide, which some platforms' fonts make too narrow for an open section."""
+    screen = MagicMock()
+    screen.availableGeometry.return_value.width.return_value = width
+    dialog.screen = lambda: screen
+
+
 class TestSinglePageLayout:
     """The submitter is one scrolling page with collapsed sections at the bottom."""
 
@@ -1171,6 +1179,7 @@ class TestSinglePageLayout:
         )
 
     def test_expanding_a_wide_section_widens_the_dialog(self, qtbot, submitter_dialog):
+        _set_screen_width(submitter_dialog, 4000)
         submitter_dialog.resize(420, submitter_dialog.height())
         submitter_dialog.job_attachments_tab.set_expanded(True)
         qtbot.waitUntil(
@@ -1406,6 +1415,7 @@ class TestReviewFollowUps:
 
     def test_minimum_width_tracks_open_sections(self, qtbot, submitter_dialog):
         """The dialog can't be shrunk below what an open section needs, then relaxes."""
+        _set_screen_width(submitter_dialog, 4000)
         section = submitter_dialog.job_attachments_tab
         section.set_expanded(True)
         qtbot.waitUntil(lambda: submitter_dialog.minimumWidth() > 400)
@@ -1416,6 +1426,18 @@ class TestReviewFollowUps:
 
         section.set_expanded(False)
         qtbot.waitUntil(lambda: submitter_dialog.minimumWidth() < page_min)
+
+    def test_too_narrow_screen_scrolls_sideways_instead(self, qtbot, submitter_dialog):
+        """When the screen can't fit an open section, the page scrolls rather than clipping."""
+        _set_screen_width(submitter_dialog, 300)
+        submitter_dialog.job_attachments_tab.set_expanded(True)
+        qtbot.waitUntil(
+            lambda: (
+                submitter_dialog.page_scroll.horizontalScrollBarPolicy()
+                == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+            )
+        )
+        assert submitter_dialog.minimumWidth() == 400
 
     def test_qt5_mac_style_name_counts_as_macos(self):
         from deadline.client.ui.dialogs.submit_job_to_deadline_dialog import _MACOS_STYLE_NAMES
