@@ -532,6 +532,8 @@ class SubmitJobToDeadlineDialog(QDialog):
         self.job_settings_box.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         job_settings_layout = QVBoxLayout(self.job_settings_box)
         job_settings_layout.setContentsMargins(0, 0, 0, 0)
+        # The job settings widget and the placeholder are never both shown.
+        job_settings_layout.setSpacing(0)
         job_settings_layout.addWidget(self.job_settings)
         # Shown when the submitter has no job-specific settings, so the section
         # doesn't look broken or still loading.

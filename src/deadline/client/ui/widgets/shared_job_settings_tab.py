@@ -18,7 +18,9 @@ from qtpy.QtWidgets import (  # type: ignore
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QSizePolicy,
     QSlider,
+    QSpacerItem,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -42,6 +44,9 @@ from ._deadline_list_combo_boxes import (
 from .openjd_parameters_widget import OpenJDParametersWidget
 
 _logger = getLogger(__name__)
+
+# Vertical gap between the boxes on the submitter page.
+_SECTION_SPACING = 12
 
 
 # Job priority runs from 0 to 100 (default 50). The level name shown next to
@@ -127,6 +132,8 @@ class SharedJobSettingsWidget(QWidget):  # pylint: disable=too-few-public-method
     ):
         super().__init__(parent=parent)
         layout = QVBoxLayout(self)
+        # Gaps between the boxes come from explicit _SECTION_SPACING spacers only.
+        layout.setSpacing(0)
 
         # This is a dictionary {<name>: <value>} containing values to
         # override the queue parameter defaults.
@@ -140,7 +147,7 @@ class SharedJobSettingsWidget(QWidget):  # pylint: disable=too-few-public-method
         layout.addWidget(self.shared_job_properties_box)
 
         # Breathing room between the Job Properties container and the sections below it.
-        layout.addSpacing(12)
+        layout.addSpacing(_SECTION_SPACING)
         # Position for the submitter's job-specific settings, set with
         # set_job_specific_settings_widget, directly below Job Properties.
         self._sections_layout = layout
@@ -173,6 +180,12 @@ class SharedJobSettingsWidget(QWidget):  # pylint: disable=too-few-public-method
         self.queue_parameters_box = OpenJDParametersWidget(
             async_loading_state="Loading Queue Environments...", parent=self
         )
+        # Separates the queue parameters from the job-specific settings above them;
+        # collapsed along with an empty queue parameters box.
+        self._queue_parameters_spacer = QSpacerItem(
+            0, _SECTION_SPACING, QSizePolicy.Minimum, QSizePolicy.Fixed
+        )
+        layout.addItem(self._queue_parameters_spacer)
         layout.addWidget(self.queue_parameters_box)
         self.queue_parameters_box.parameter_changed.connect(
             lambda message: self.parameter_changed.emit(message)
@@ -212,7 +225,6 @@ class SharedJobSettingsWidget(QWidget):  # pylint: disable=too-few-public-method
     def set_job_specific_settings_widget(self, widget: QWidget) -> None:
         """Show the submitter's job-specific settings below Job Properties."""
         self._sections_layout.insertWidget(self._job_specific_settings_index, widget)
-        self._sections_layout.insertSpacing(self._job_specific_settings_index + 1, 12)
 
     def refresh_ui(self, job_settings: Any, load_new_bundle: bool = False):
         # Refresh the job settings in the UI
@@ -235,31 +247,41 @@ class SharedJobSettingsWidget(QWidget):  # pylint: disable=too-few-public-method
         farm_id = get_setting("defaults.farm_id")
         queue_id = get_setting("defaults.queue_id")
         if not farm_id or not queue_id:
-            self.queue_parameters_box.rebuild_ui(async_loading_state="")
+            self._rebuild_queue_parameters_box(async_loading_state="")
             return  # If the user has not selected a farm or queue ID, don't try to load
         if (
             self.queue_parameters_box.async_loading_state
             or queue_id != self.queue_id
             or load_new_bundle
         ):
-            self.queue_parameters_box.rebuild_ui(
+            self._rebuild_queue_parameters_box(
                 async_loading_state="Reloading Queue Environments..."
             )
             self._start_load_queue_parameters()
 
+    def _rebuild_queue_parameters_box(self, **kwargs) -> None:
+        self.queue_parameters_box.rebuild_ui(**kwargs)
+        # An empty box would still take the layout's spacing above and below it.
+        layout = QWidget.layout(self.queue_parameters_box)
+        items = [layout.itemAt(i) for i in range(layout.count())] if layout else []
+        has_content = any(item is not None and item.widget() is not None for item in items)
+        self.queue_parameters_box.setVisible(has_content)
+        self._queue_parameters_spacer.changeSize(
+            0, _SECTION_SPACING if has_content else 0, QSizePolicy.Minimum, QSizePolicy.Fixed
+        )
+        self._sections_layout.invalidate()
+
     def _handle_queue_parameters_loading(self, is_loading: bool) -> None:
         """Handle loading state changes from the controller."""
         if is_loading:
-            self.queue_parameters_box.rebuild_ui(
-                async_loading_state="Loading Queue Environments..."
-            )
+            self._rebuild_queue_parameters_box(async_loading_state="Loading Queue Environments...")
 
     def _handle_operation_failed(self, operation_name: str, error: BaseException) -> None:
         """Handle operation failures from the controller."""
         if operation_name == "get_queue_parameters":
             self.__valid_queue = False
             self.valid_parameters.emit(False)
-            self.queue_parameters_box.rebuild_ui(
+            self._rebuild_queue_parameters_box(
                 async_loading_state="Error loading queue environments: {}\n\nError traceback: {}".format(
                     "Invalid queue parameters", error
                 )
@@ -313,7 +335,7 @@ class SharedJobSettingsWidget(QWidget):  # pylint: disable=too-few-public-method
                             "Conda channels unchanged."
                         )
                 parameter["value"] = override
-        self.queue_parameters_box.rebuild_ui(parameter_definitions=queue_parameters)
+        self._rebuild_queue_parameters_box(parameter_definitions=queue_parameters)
 
     def update_settings(self, settings):
         self.shared_job_properties_box.update_settings(settings)

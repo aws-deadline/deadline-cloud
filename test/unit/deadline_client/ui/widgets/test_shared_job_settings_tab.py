@@ -200,3 +200,41 @@ def test_valid_parameters_payload_reflects_queue_parameter_validity(
     )
     assert not shared_job_settings_tab.invalid_parameter_names()
     assert validity.call_args.args[0] is False
+
+
+_CONDA_PACKAGES = {
+    "name": "CondaPackages",
+    "type": "STRING",
+    "default": "",
+    "userInterface": {"control": "LINE_EDIT", "groupLabel": "Software Environment"},
+}
+
+
+def test_queue_parameters_box_hidden_without_parameters(
+    shared_job_settings_tab: SharedJobSettingsWidget,
+):
+    """A queue with no environment parameters leaves no empty gap on the page."""
+    shared_job_settings_tab._handle_queue_parameters_update([])
+
+    assert shared_job_settings_tab.queue_parameters_box.isHidden()
+    assert shared_job_settings_tab._queue_parameters_spacer.sizeHint().height() == 0
+
+
+def test_queue_parameters_box_shown_with_parameters(
+    shared_job_settings_tab: SharedJobSettingsWidget,
+):
+    shared_job_settings_tab._handle_queue_parameters_update([])
+    shared_job_settings_tab._handle_queue_parameters_update([dict(_CONDA_PACKAGES)])
+
+    assert not shared_job_settings_tab.queue_parameters_box.isHidden()
+    assert shared_job_settings_tab._queue_parameters_spacer.sizeHint().height() > 0
+    assert "CondaPackages" in shared_job_settings_tab.queue_parameters_box.controls
+
+
+def test_queue_parameters_box_shown_while_loading(
+    shared_job_settings_tab: SharedJobSettingsWidget,
+):
+    shared_job_settings_tab._handle_queue_parameters_update([])
+    shared_job_settings_tab._handle_queue_parameters_loading(True)
+
+    assert not shared_job_settings_tab.queue_parameters_box.isHidden()

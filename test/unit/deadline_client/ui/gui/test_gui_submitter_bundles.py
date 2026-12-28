@@ -1259,6 +1259,14 @@ class TestJobSettingsPlaceholder:
         assert placeholder.isVisibleTo(submitter_dialog)
         assert placeholder.text() == "This job has no job-specific settings."
 
+    def test_placeholder_is_centered_in_its_box(self, submitter_dialog):
+        """The collapsed job settings widget leaves no gap above the placeholder."""
+        box = submitter_dialog.job_settings_box
+        box.layout().activate()
+        placeholder = submitter_dialog.job_settings_placeholder.geometry()
+        content = box.contentsRect()
+        assert placeholder.top() - content.top() == content.bottom() - placeholder.bottom()
+
     def test_placeholder_hidden_once_settings_appear(self, qtbot, submitter_dialog):
         """Adding a control later (like a newly loaded bundle's parameters) hides it."""
         from qtpy.QtWidgets import QLineEdit, QVBoxLayout
