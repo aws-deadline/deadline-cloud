@@ -43,7 +43,7 @@ SAMPLE_TEMPLATE = {
     ],
 }
 
-# Like the Conda queue environment Deadline Cloud creates for new queues.
+# Parameters match the Conda queue environment the Deadline Cloud console creates.
 CONDA_QUEUE_ENVIRONMENT = {
     "specificationVersion": "environment-2023-09",
     "parameterDefinitions": [
@@ -55,7 +55,6 @@ CONDA_QUEUE_ENVIRONMENT = {
             "userInterface": {
                 "control": "LINE_EDIT",
                 "label": "Conda Packages",
-                "groupLabel": "Software Environment",
             },
         },
         {
@@ -66,7 +65,6 @@ CONDA_QUEUE_ENVIRONMENT = {
             "userInterface": {
                 "control": "LINE_EDIT",
                 "label": "Conda Channels",
-                "groupLabel": "Software Environment",
             },
         },
     ],

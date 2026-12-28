@@ -206,7 +206,7 @@ _CONDA_PACKAGES = {
     "name": "CondaPackages",
     "type": "STRING",
     "default": "",
-    "userInterface": {"control": "LINE_EDIT", "groupLabel": "Software Environment"},
+    "userInterface": {"control": "LINE_EDIT", "groupLabel": "Queue Environment: Conda"},
 }
 
 
