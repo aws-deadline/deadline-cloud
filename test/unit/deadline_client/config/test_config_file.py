@@ -421,6 +421,52 @@ def test_reset_directory_permissions_windows() -> None:
     platform.system() != "Windows",
     reason="This test is for testing file permission changes in Windows.",
 )
+def test_write_config_restricts_new_directory_windows(tmp_path: Path) -> None:
+    """
+    Asserts a config file written to a new directory inherits access for only the
+    active user, Administrators, and SYSTEM, and can be read back.
+    """
+    # GIVEN
+    import ntsecuritycon
+    import win32security
+
+    config_path = tmp_path / "ünïcode dir" / "config"
+    user_sid, _, _ = win32security.LookupAccountName(None, getpass.getuser())
+    expected_sids = {
+        "S-1-5-18",
+        "S-1-5-32-544",
+        win32security.ConvertSidToStringSid(user_sid),
+    }
+
+    # WHEN
+    with patch.object(config_file, "get_config_file_path", return_value=config_path):
+        config.set_setting("defaults.farm_id", "farm-1234")
+
+    # THEN
+    assert "farm-1234" in config_path.read_text(encoding="utf-8")
+    dacl = win32security.GetFileSecurity(
+        str(config_path), win32security.DACL_SECURITY_INFORMATION
+    ).GetSecurityDescriptorDacl()
+    aces = [dacl.GetAce(i) for i in range(dacl.GetAceCount())]
+    assert {win32security.ConvertSidToStringSid(sid) for _, _, sid in aces} == expected_sids
+    for (ace_type, _), access, _ in aces:
+        assert ace_type == win32security.ACCESS_ALLOWED_ACE_TYPE
+        assert access == ntsecuritycon.FILE_ALL_ACCESS
+
+
+@pytest.mark.skipif(
+    platform.system() != "Windows",
+    reason="This test is for testing file permission changes in Windows.",
+)
+def test_reset_directory_permissions_windows_missing_directory(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        config_file._reset_directory_permissions_windows(tmp_path / "missing")
+
+
+@pytest.mark.skipif(
+    platform.system() != "Windows",
+    reason="This test is for testing file permission changes in Windows.",
+)
 @patch.object(config_file, "get_config_file_path")
 def test_write_config_directory_permission_windows(
     mock_get_config_file_path,

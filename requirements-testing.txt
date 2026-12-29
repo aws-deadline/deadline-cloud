@@ -21,3 +21,5 @@ openjd-model >= 0.14.0
 # GUI testing dependencies
 pytest-qt == 4.*
 PySide6-essentials >= 6.6,< 6.11
+# Independent check of the file permissions that the client sets on Windows
+pywin32 >= 307; sys_platform == 'win32'
