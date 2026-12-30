@@ -1285,8 +1285,8 @@ class TestStyle:
         from qtpy.QtGui import QColor, QPalette
 
         palette = QPalette()
-        palette.setColor(QPalette.Window, QColor(window))
-        palette.setColor(QPalette.WindowText, QColor(text))
+        palette.setColor(QPalette.ColorRole.Window, QColor(window))
+        palette.setColor(QPalette.ColorRole.WindowText, QColor(text))
         return palette
 
     def test_boxes_are_shaded_from_the_palette(self, submitter_dialog):
