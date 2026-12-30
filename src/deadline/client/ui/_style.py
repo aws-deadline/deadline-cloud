@@ -42,6 +42,8 @@ _RESOURCES = Path(__file__).parent / "resources"
 SECTION_HEADER_PROPERTY = "deadlineSectionHeader"
 # Set on an untitled box that holds a section's content, so it has no title margin.
 CONTAINER_PROPERTY = "deadlineContainer"
+# Set on hint text (captions, placeholders) so the style sheet mutes it.
+MUTED_PROPERTY = "deadlineMuted"
 # Set by flatten_group_boxes on the boxes it draws without frames.
 _FRAMELESS_PROPERTY = "deadlineFrameless"
 
@@ -92,14 +94,39 @@ def caption(text: str, parent: Optional[QWidget] = None) -> QLabel:
     """A small, muted label for hints, such as the ends of the priority slider."""
     label = QLabel(text, parent)
     label.setFont(_scaled(label.font(), 0.85))
+    label.setProperty(MUTED_PROPERTY, True)
+    # For use outside the submitter's style sheet, which sets the color itself.
     palette = label.palette()
     palette.setColor(QPalette.WindowText, palette.color(QPalette.PlaceholderText))
     label.setPalette(palette)
     return label
 
 
-def style_sheet(font: QFont) -> str:
-    """The submitter's style sheet, sized for the given font."""
+def _mix(palette: QPalette, amount: float) -> str:
+    """The window color moved amount of the way toward the text color, as CSS.
+
+    Following the palette keeps boxes and borders subtle in both light and dark
+    themes, the way native group boxes are.
+    """
+    window = palette.color(QPalette.Window)
+    text = palette.color(QPalette.WindowText)
+    r, g, b = (
+        round(w + (t - w) * amount)
+        for w, t in (
+            (window.red(), text.red()),
+            (window.green(), text.green()),
+            (window.blue(), text.blue()),
+        )
+    )
+    return f"rgb({r}, {g}, {b})"
+
+
+def style_sheet(font: QFont, palette: QPalette) -> str:
+    """The submitter's style sheet, sized for the given font and colored from the palette."""
+    fill = _mix(palette, 0.05)
+    border = _mix(palette, 0.15)
+    disabled_text = _mix(palette, 0.45)
+    muted_text = _mix(palette, 0.6)
     bold = QFont(font)
     bold.setBold(True)
     # Titles sit in the box's top margin, so the margin holds the title and its gap.
@@ -109,7 +136,8 @@ def style_sheet(font: QFont) -> str:
     return f"""
 QGroupBox {{
     font-weight: bold;
-    border: 1px solid palette(mid);
+    background: {fill};
+    border: 1px solid {border};
     border-radius: 6px;
     margin-top: {title_height}px;
 }}
@@ -121,11 +149,19 @@ QGroupBox::title {{
 }}
 /* A subheading: more space above than below, so it reads with the rows under it. */
 QGroupBox[{_FRAMELESS_PROPERTY}="titled"] {{
+    background: transparent;
     border: none;
     margin-top: {title_height + _TITLE_GAP}px;
 }}
 QGroupBox[{_FRAMELESS_PROPERTY}="titled"]::title {{ padding-top: {_TITLE_GAP}px; }}
-QGroupBox[{_FRAMELESS_PROPERTY}="untitled"] {{ border: none; margin: 0px; padding: 0px; }}
+QGroupBox[{_FRAMELESS_PROPERTY}="untitled"] {{
+    background: transparent;
+    border: none;
+    margin: 0px;
+    padding: 0px;
+}}
+
+QLabel[{MUTED_PROPERTY}="true"] {{ color: {muted_text}; }}
 
 QToolButton[{SECTION_HEADER_PROPERTY}="true"] {{
     color: palette(window-text);
@@ -137,7 +173,7 @@ QToolButton[{SECTION_HEADER_PROPERTY}="true"] {{
 
 QLineEdit, QAbstractSpinBox, QComboBox, QPlainTextEdit, QTextEdit {{
     padding: 3px 6px;
-    border: 1px solid palette(mid);
+    border: 1px solid {border};
     border-radius: 4px;
     background: palette(base);
 }}
@@ -146,8 +182,8 @@ QTextEdit:focus {{
     border-color: palette(highlight);
 }}
 QLineEdit:disabled, QAbstractSpinBox:disabled, QComboBox:disabled {{
-    background: palette(window);
-    color: palette(mid);
+    background: {fill};
+    color: {disabled_text};
 }}
 QAbstractSpinBox {{ padding-right: 18px; }}
 QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{

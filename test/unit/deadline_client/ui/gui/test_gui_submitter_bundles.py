@@ -1276,13 +1276,53 @@ class TestStyle:
     def test_dialog_sets_the_style_sheet(self, submitter_dialog):
         from deadline.client.ui._style import style_sheet
 
-        assert submitter_dialog.styleSheet() == style_sheet(submitter_dialog.font())
+        assert submitter_dialog.styleSheet() == style_sheet(
+            submitter_dialog.font(), submitter_dialog.palette()
+        )
 
-    def test_style_sheet_uses_palette_colors(self, submitter_dialog):
-        """Colors come from the palette so a host application's theme applies."""
+    @staticmethod
+    def _palette(window, text):
+        from qtpy.QtGui import QColor, QPalette
+
+        palette = QPalette()
+        palette.setColor(QPalette.Window, QColor(window))
+        palette.setColor(QPalette.WindowText, QColor(text))
+        return palette
+
+    def test_boxes_are_shaded_from_the_palette(self, submitter_dialog):
+        """Boxes get a fill a little toward the text color, like native group boxes."""
+        from deadline.client.ui._style import style_sheet
+
+        font = submitter_dialog.font()
+        dark = style_sheet(font, self._palette("#1e1e1e", "#ffffff"))
+        light = style_sheet(font, self._palette("#ececec", "#000000"))
+        assert "background: rgb(41, 41, 41);" in dark
+        assert "background: rgb(224, 224, 224);" in light
+        assert "palette(mid)" not in dark
+
+    def test_flat_boxes_are_not_shaded_twice(self, submitter_dialog):
         import re
 
-        assert not re.search(r"#[0-9a-fA-F]{3,6}\b", submitter_dialog.styleSheet())
+        sheet = submitter_dialog.styleSheet()
+        for kind in ("titled", "untitled"):
+            rule = re.search(r'deadlineFrameless="%s"\] \{([^}]*)\}' % kind, sheet)
+            assert rule is not None
+            assert "background: transparent;" in rule.group(1)
+
+    def test_style_sheet_follows_a_theme_change(self, submitter_dialog):
+        from deadline.client.ui._style import style_sheet
+
+        before = submitter_dialog.styleSheet()
+        original = QApplication.palette()
+        # A theme switch, such as the OS going dark, changes the application palette.
+        QApplication.setPalette(self._palette("#1e1e1e", "#ffffff"))
+        try:
+            QApplication.processEvents()
+            after = submitter_dialog.styleSheet()
+            assert after != before
+            assert after == style_sheet(submitter_dialog.font(), submitter_dialog.palette())
+        finally:
+            QApplication.setPalette(original)
 
     def test_forms_use_the_standard_spacing(self, submitter_dialog):
         from deadline.client.ui._style import SPACING
@@ -1550,7 +1590,7 @@ class TestPixelSizedFonts:
 
         font = QFont()
         font.setPixelSize(20)
-        qss = style_sheet(font)
+        qss = style_sheet(font, QApplication.palette())
         assert "font-size: 20px;" in qss
         assert "-1" not in qss
 
@@ -1564,7 +1604,7 @@ class TestFlattenRepolishes:
 
         content = QWidget()
         qtbot.addWidget(content)
-        content.setStyleSheet(style_sheet(content.font()))
+        content.setStyleSheet(style_sheet(content.font(), content.palette()))
         box = QGroupBox()
         QVBoxLayout(box).addWidget(QLineEdit())
         QVBoxLayout(content).addWidget(box)
@@ -1572,3 +1612,18 @@ class TestFlattenRepolishes:
         framed_top = box.contentsRect().top()
         flatten_group_boxes(content)
         assert box.contentsRect().top() < framed_top
+
+
+class TestMutedText:
+    def test_captions_and_placeholder_are_muted_by_the_style_sheet(self, submitter_dialog):
+        """Muted text follows theme changes because the style sheet, not a copied palette, colors it."""
+        from deadline.client.ui._style import MUTED_PROPERTY
+
+        props = submitter_dialog.shared_job_settings.shared_job_properties_box
+        for label in (
+            props.priority_low_label,
+            props.priority_high_label,
+            submitter_dialog.job_settings_placeholder,
+        ):
+            assert label.property(MUTED_PROPERTY) is True
+        assert f'QLabel[{MUTED_PROPERTY}="true"]' in submitter_dialog.styleSheet()

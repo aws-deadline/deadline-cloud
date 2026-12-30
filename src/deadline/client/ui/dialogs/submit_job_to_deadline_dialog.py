@@ -48,6 +48,7 @@ from ...api._session import session_context as _session_context
 from ..deadline_authentication_status import DeadlineAuthenticationStatus
 from .._style import (
     GUTTER,
+    MUTED_PROPERTY,
     SECTION_SPACING,
     collapsed_section,
     flatten_group_boxes,
@@ -321,7 +322,7 @@ class SubmitJobToDeadlineDialog(QDialog):
         attachments: AssetReferences,
         host_requirements: Optional[HostRequirements],
     ):
-        self.setStyleSheet(style_sheet(self.font()))
+        self._apply_style_sheet()
         self.lyt = QVBoxLayout(self)
         self.lyt.setContentsMargins(GUTTER, GUTTER, GUTTER, GUTTER)
         self.lyt.setSpacing(SECTION_SPACING)
@@ -536,6 +537,7 @@ class SubmitJobToDeadlineDialog(QDialog):
             QPalette.WindowText, placeholder_palette.color(QPalette.PlaceholderText)
         )
         self.job_settings_placeholder.setPalette(placeholder_palette)
+        self.job_settings_placeholder.setProperty(MUTED_PROPERTY, True)
         self.job_settings_placeholder.setContentsMargins(9, 6, 9, 6)
         job_settings_layout.addWidget(self.job_settings_placeholder)
         # Re-check whenever the job settings' contents change, e.g. a newly loaded bundle.
@@ -591,6 +593,18 @@ class SubmitJobToDeadlineDialog(QDialog):
         # Measure on the next event-loop pass, once the page has been laid out; the
         # layouts' cached minimum sizes are stale until then.
         QTimer.singleShot(0, self._fit_width_to_page)
+
+    def _apply_style_sheet(self) -> None:
+        sheet = style_sheet(self.font(), self.palette())
+        # Setting an unchanged sheet would repolish every child for nothing.
+        if sheet != self.styleSheet():
+            self.setStyleSheet(sheet)
+
+    def changeEvent(self, event) -> None:
+        # The style sheet's colors come from the palette, so follow theme changes.
+        if event.type() in (QEvent.PaletteChange, QEvent.FontChange):
+            self._apply_style_sheet()
+        super().changeEvent(event)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
