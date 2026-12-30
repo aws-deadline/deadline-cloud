@@ -500,6 +500,20 @@ class TestWorkerLimitWording:
         assert not widget.max_worker_count_box.isEnabled()
         assert not widget.max_worker_count_box.isHidden()
 
+    def test_radio_indicators_line_up_with_the_fields(self, widget):
+        from qtpy.QtWidgets import QStyle, QStyleOptionButton
+
+        widget.additional_properties_section.set_expanded(True)
+        widget.show()
+        field_left = widget.max_retries_per_task_box.mapTo(widget, QPoint(0, 0)).x()
+        for radio in (widget.unlimited_max_worker_count, widget.limited_max_worker_count):
+            option = QStyleOptionButton()
+            radio.initStyleOption(option)
+            indicator = radio.style().subElementRect(
+                QStyle.SubElement.SE_RadioButtonIndicator, option, radio
+            )
+            assert radio.mapTo(widget, indicator.topLeft()).x() == field_left
+
 
 class TestAddRows:
     def test_rows_append_below_initial_state_in_order(self, widget):

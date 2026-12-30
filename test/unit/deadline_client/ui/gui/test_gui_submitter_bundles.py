@@ -1310,6 +1310,27 @@ class TestStyle:
             assert rule is not None
             assert "background: transparent;" in rule.group(1)
 
+    def test_subheadings_are_muted_like_captions(self, submitter_dialog):
+        """Subheadings rank below section titles by color; semibold renders as bold on macOS."""
+        import re
+
+        sheet = submitter_dialog.styleSheet()
+        muted = re.search(r'QLabel\[deadlineMuted="true"\] \{ color: ([^;]+);', sheet)
+        subheading = re.search(r'deadlineFrameless="titled"\] \{([^}]*)\}', sheet)
+        assert muted is not None and subheading is not None
+        assert f"color: {muted.group(1)};" in subheading.group(1)
+
+    def test_section_headers_are_drawn_by_the_style_sheet(self, qtbot):
+        """A background makes the style sheet draw the header, so macOS doesn't dim its title."""
+        from deadline.client.ui.widgets.expandable_section import ExpandableSection
+
+        section = ExpandableSection("Title")
+        qtbot.addWidget(section)
+        assert "background: transparent;" in section._header.styleSheet()
+        section.set_header_style("color: red;")
+        assert "background: transparent;" in section._header.styleSheet()
+        assert "color: red;" in section._header.styleSheet()
+
     def test_style_sheet_follows_a_theme_change(self, submitter_dialog):
         from deadline.client.ui._style import style_sheet
 

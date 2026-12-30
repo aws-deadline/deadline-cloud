@@ -146,8 +146,10 @@ QGroupBox::title {{
     subcontrol-position: top left;
     padding: 0px 0px {_TITLE_GAP}px 0px;
 }}
-/* A subheading: more space above than below, so it reads with the rows under it. */
+/* A subheading: more space above than below, so it reads with the rows under it.
+   Muted, because semibold renders as bold on macOS and wouldn't rank it below titles. */
 QGroupBox[{_FRAMELESS_PROPERTY}="titled"] {{
+    color: {muted_text};
     background: transparent;
     border: none;
     margin-top: {title_height + _TITLE_GAP}px;

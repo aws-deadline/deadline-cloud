@@ -2,6 +2,9 @@
 
 """Tests for HostRequirementsWidget covering mode toggling, get/set requirements."""
 
+from qtpy.QtCore import QPoint
+from qtpy.QtWidgets import QStyle, QStyleOptionButton
+
 from deadline.client.ui.widgets.host_requirements_tab import (
     CustomAmountWidget,
     CustomAttributeWidget,
@@ -219,8 +222,12 @@ class TestHostRequirementsLayout:
         qtbot.addWidget(widget)
         widget.show()
         box = widget.mode_selection_box
+        radio = box.use_custom_button
+        option = QStyleOptionButton()
+        radio.initStyleOption(option)
+        text = radio.style().subElementRect(QStyle.SubElement.SE_RadioButtonContents, option, radio)
         tip = box.custom_button_tip_text
-        assert tip.geometry().left() > box.use_custom_button.geometry().left()
+        assert tip.mapTo(box, QPoint(0, 0)).x() == radio.mapTo(box, text.topLeft()).x()
 
     def test_custom_cards_take_the_list_width(self, qtbot):
         widget = HostRequirementsWidget()

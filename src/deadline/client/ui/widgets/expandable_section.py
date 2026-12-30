@@ -13,6 +13,10 @@ from qtpy.QtWidgets import QToolButton, QVBoxLayout, QWidget  # type: ignore
 
 from .._style import SECTION_HEADER_PROPERTY, resource_path
 
+# With a background set, the style sheet draws the button itself; the macOS style
+# would draw the title at reduced opacity, dimmer than the labels around it.
+_HEADER_RULES = "border: none; padding: 0px; background: transparent;"
+
 
 class ExpandableSection(QWidget):
     """A collapsible section with a toggle arrow and title.
@@ -43,7 +47,7 @@ class ExpandableSection(QWidget):
         self._disable_content_paddings = disable_content_paddings
 
         self._header = QToolButton()
-        self._header.setStyleSheet("QToolButton { border: none; padding: 0px; }")
+        self._header.setStyleSheet(f"QToolButton {{ {_HEADER_RULES} }}")
         self._header.setProperty(SECTION_HEADER_PROPERTY, True)
         self._header.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         # A chevron the height of the text, so it lines up with the title.
@@ -68,7 +72,7 @@ class ExpandableSection(QWidget):
 
     def set_header_style(self, qss: str):
         """Set custom stylesheet on the header button."""
-        self._header.setStyleSheet(f"QToolButton {{ border: none; padding: 0px; {qss} }}")
+        self._header.setStyleSheet(f"QToolButton {{ {_HEADER_RULES} {qss} }}")
 
     def set_content(self, widget: QWidget):
         """Set the content widget that will be shown/hidden."""
