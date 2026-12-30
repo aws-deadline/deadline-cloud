@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
-import importlib.metadata
 import importlib.util
+import re
 import shutil
 import subprocess
 import sys
@@ -16,22 +16,14 @@ from deadline.client.ui import _utils
 REPO_ROOT = Path(__file__).parents[4]
 
 
-def _pyside6_specifiers(requirements):
-    parsed = [Requirement(line) for line in requirements]
-    return [r.specifier for r in parsed if r.name.lower() == "pyside6-essentials"]
+@pytest.mark.parametrize("filename", ["pyproject.toml", "requirements-testing.txt"])
+def test_declared_ranges_match_auto_install_requirement(filename):
+    contents = (REPO_ROOT / filename).read_text(encoding="utf-8")
+    declared = re.findall(r'^[\s"]*(PySide6-essentials[^"\n]*)', contents, re.MULTILINE | re.I)
 
-
-def test_auto_install_requirement_matches_gui_extra():
-    gui_extra = _pyside6_specifiers(importlib.metadata.requires("deadline") or [])
-    assert gui_extra == [Requirement(_utils._PYSIDE6_REQUIREMENT).specifier]
-
-
-def test_testing_requirement_matches_auto_install_requirement():
-    lines = (REPO_ROOT / "requirements-testing.txt").read_text(encoding="utf-8").splitlines()
-    testing = _pyside6_specifiers(
-        line for line in lines if line.lower().startswith("pyside6-essentials")
-    )
-    assert testing == [Requirement(_utils._PYSIDE6_REQUIREMENT).specifier]
+    assert [Requirement(line).specifier for line in declared] == [
+        Requirement(_utils._PYSIDE6_REQUIREMENT).specifier
+    ]
 
 
 @pytest.mark.parametrize("executable", ["/usr/bin/python3", "/opt/deadline/deadline"])
