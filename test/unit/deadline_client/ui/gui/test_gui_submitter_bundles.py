@@ -1305,7 +1305,8 @@ class TestStyle:
 
         sheet = submitter_dialog.styleSheet()
         for kind in ("titled", "untitled"):
-            rule = re.search(r'deadlineFrameless="%s"\] \{([^}]*)\}' % kind, sheet)
+            pattern = r'deadlineFrameless="' + kind + r'"\] \{([^}]*)\}'
+            rule = re.search(pattern, sheet)
             assert rule is not None
             assert "background: transparent;" in rule.group(1)
 
