@@ -6,10 +6,10 @@ This exe can then be wrapped in a platform specific installer for each
 supported platform.
 
 Here is an example sequence of commands to run this script:
-$ mamba create -n pyinst python=3.9
+$ mamba create -n pyinst python=3.14
 $ mamba activate pyinst
-$ pip install pyinstaller
-$ pip install -e .
+$ pip install -e ".[console]"
+$ pip install -r requirements-installer.txt
 $ python scripts/pyinstaller/make_exe.py
 """
 
@@ -18,11 +18,14 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 import zipfile
 from importlib.metadata import version
 from pathlib import Path
 from typing import Optional
+
+from packaging.requirements import Requirement
 
 ROOT = Path(__file__).absolute().parents[2]
 PYINSTALLER_DIR = ROOT / "scripts" / "pyinstaller"
@@ -35,10 +38,34 @@ PYINSTALLER_BUILD_DIR = PYINSTALLER_DIR / "build"
 DEADLINE_CLI_SPEC_PATH = PYINSTALLER_DIR / "deadline_cli.spec"
 DEADLINE_CLI_DIST_PATH = PYINSTALLER_DIST_DIR / "deadline"
 
+INSTALLER_REQUIREMENTS_PATH = ROOT / "requirements-installer.txt"
+PYTHON_VERSION = (3, 14)
+
 DEFAULT_OUTPUT_ZIP = "deadline-client-exe.zip"
 
 
+def check_build_environment() -> None:
+    """Raise if this environment's Python or packages differ from what the installer must bundle."""
+    if sys.version_info[:2] != PYTHON_VERSION:
+        raise RuntimeError(
+            f"The installer bundles Python {PYTHON_VERSION[0]}.{PYTHON_VERSION[1]}, "
+            f"but this is Python {sys.version_info[0]}.{sys.version_info[1]}"
+        )
+    for line in INSTALLER_REQUIREMENTS_PATH.read_text(encoding="utf-8").splitlines():
+        line = line.partition("#")[0].strip()
+        if not line:
+            continue
+        requirement = Requirement(line)
+        installed = version(requirement.name)
+        if installed not in requirement.specifier:
+            raise RuntimeError(
+                f"{INSTALLER_REQUIREMENTS_PATH.name} requires {requirement}, "
+                f"but {installed} is installed"
+            )
+
+
 def make_exe(exe_zipfile: Path, cleanup=True, version_file: Optional[Path] = None) -> None:
+    check_build_environment()
     clean_pyinstaller_build_dirs()
 
     if version_file is not None:

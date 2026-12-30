@@ -212,10 +212,15 @@ These tests run automatically in CI as part of the standard unit test suite.
 
 #### Qt versions
 
-The `gui` extra allows a range of PySide6 versions. The standalone installer pins one version in
-`requirements-installer.txt`, and submitters inside a DCC use the Qt that the DCC provides. The
-default environment tests the newest allowed version that supports your Python and platform. To run
-the UI unit tests on the installer's version:
+Three separate things decide which Qt the UI runs on:
+
+- The `gui` extra allows a range of PySide6 versions. The default environment tests the newest
+  allowed version that supports your Python and platform.
+- Submitters inside a DCC use the Qt that the DCC provides.
+- The standalone installer bundles its own Python and Qt and runs in its own process, so its pin in
+  `requirements-installer.txt` can be outside the `gui` extra's range.
+
+To run the UI unit tests on the installer's Python and Qt versions:
 
 ```bash
 hatch run installer-qt:test

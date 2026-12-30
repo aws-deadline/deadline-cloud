@@ -106,14 +106,17 @@ under `deadline-cloud/`.
 
 1. Update the version pin in `requirements-installer.txt`
 2. Update `BASE_URL` in `fetch_qt_licenses.py` to match the Qt minor version
-   (e.g. `https://doc.qt.io/qt-6.8` for Qt 6.8.x). The version-specific page lists
-   the correct third-party component versions for that release.
+   (e.g. `https://doc.qt.io/qt-6.12` for Qt 6.12.x).
 3. Regenerate Qt third-party licenses and update `additional/QT_LICENSE.txt`:
    ```bash
    python scripts/attributions/fetch_qt_licenses.py --output /tmp/qt_third_party.txt
    ```
    Then replace the third-party section in `additional/QT_LICENSE.txt` (everything after
-   the LGPLv3 full text) with the generated output.
+   the LGPLv3 full text) with the generated output. Then correct it by hand:
+   - The page describes the newest patch release. Use the component versions, copyrights,
+     license texts, and source paths from the `qt_attribution.json` files at the pinned
+     release's tag in [qtbase](https://github.com/qt/qtbase).
+   - Keep the notices for XSVG and IAccessible2, which the page doesn't list.
 4. Regenerate attributions and update golden files:
    ```bash
    hatch run attributions:update_approved_text

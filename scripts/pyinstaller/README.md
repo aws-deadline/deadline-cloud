@@ -12,7 +12,7 @@ In order to ensure the consistency of pyinstaller-built artifacts for this packa
 
 #### Generate Attributions Document
 
-See [attributions](../attributions/README.txt)
+See [attributions](../attributions/README.md)
 
 #### Build Executable
 
@@ -23,13 +23,10 @@ See [attributions](../attributions/README.txt)
 1. `python scripts/pyinstaller/make_exe.py`
 1. `deactivate`
 
-When building the pyinstaller executable, the venv used to build it must use the correct Python version for the platform. The python versions used currently are:
+The venv used to build the pyinstaller executable must use Python 3.14 on every platform.
 
-|Platform|Version|
-|--------|-------|
-|Linux   |3.9    |
-|Windows |3.10   |
-|macOS   |3.12   |
+The bundled Qt needs macOS 14 or later and, on Linux x86_64, glibc 2.34 or later. The Linux build machine
+needs glibc 2.34 or later too, because pip can't install the PySide6 wheel on an older one.
 
 `uv venv` has a `--python` argument which can either take a Python version or a path to a Python interpreter. If a version is specified that is not found on the system, uv will
 download that version of Python from the internet and install it into the venv. If a path to a Python interpreter is specified, uv will use that
@@ -44,7 +41,7 @@ if it is not desired. See `uv venv --help` for more information.
 1. `python scripts/pyinstaller/validate.py`
 1. `deactivate`
 
-The venv used to run the validation script must use Python 3.12 or later.
+The venv used to run the validation script must use the same Python version as the build, because the allowlist includes that version's standard library modules.
 
 ## Details
 
@@ -53,7 +50,7 @@ assets which were not bundled into the executable. The executable is a thin wrap
 
 All the contents of this zip archive must be reconciled against the allow list which specifies which files we are expecting to be bundled. The allowlist itself is
 defined recursively because all archives must be extracted and their contents also reconciled with the allow list. This includes the executables themselves and the pyz
-archives inside the executables. The pyi-archive_viewer utility that ships with pyinstaller is used to extract the executables and pyz files.
+archives inside the executables. PyInstaller's archive readers are used to extract the executables and pyz files.
 
 The allowlist itself contains both file paths and globs. Both are relative to the archive root. A file must either be listed under files or match a glob pattern to be
 allowlisted. Any file detected that is not allowlisted will result in the validation failing. Additionally individual files can have conditions on them. The available

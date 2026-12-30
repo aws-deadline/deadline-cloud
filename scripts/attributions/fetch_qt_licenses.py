@@ -18,11 +18,11 @@ from typing import Optional
 from urllib.request import urlopen
 from urllib.error import HTTPError
 
-BASE_URL = "https://doc.qt.io/qt-6.8"
+BASE_URL = "https://doc.qt.io/qt-6.12"
 
 # Qt modules bundled with PySide6 that we use in this project.
 # Qt Widgets has no third-party components (pure Qt code).
-MODULES = ["Qt Core", "Qt D-Bus", "Qt GUI", "Qt Network", "Qt SVG", "Qt Wayland Compositor"]
+MODULES = ["Qt Core", "Qt D-Bus", "Qt GUI", "Qt Network", "Qt Wayland Compositor"]
 
 
 class QtLicensePageParser(HTMLParser):
@@ -128,11 +128,8 @@ class LicenseTextParser(HTMLParser):
             self._descr_parts.append(data.strip())
 
     def get_license_text(self) -> str:
-        """Return the longest pre block as the license text."""
-        if not self.license_texts:
-            return ""
-        # The actual license is usually the longest block
-        return max(self.license_texts, key=len)
+        """Return every pre block. Copyright lines and licenses can be in separate blocks."""
+        return "\n\n".join(self.license_texts)
 
 
 def fetch_page(url: str) -> str:

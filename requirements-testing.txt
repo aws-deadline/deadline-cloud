@@ -21,3 +21,6 @@ openjd-model >= 0.14.0
 # GUI testing dependencies
 pytest-qt == 4.*
 PySide6-essentials >= 6.6,< 6.11
+
+# Tests of the installer validation scripts
+pyinstaller == 6.22.*

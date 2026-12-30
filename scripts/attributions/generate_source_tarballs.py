@@ -7,7 +7,7 @@ to comply with LGPLv3 source distribution requirements.
 
 Usage:
     python scripts/attributions/generate_source_tarballs.py --output-dir ./source-tarballs
-    python scripts/attributions/generate_source_tarballs.py --output-dir ./source-tarballs --pyside-version 6.8.3
+    python scripts/attributions/generate_source_tarballs.py --output-dir ./source-tarballs --pyside-version 6.12.0
 """
 
 import argparse
