@@ -11,7 +11,7 @@ from logging import getLogger
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from qtpy.QtCore import QSize, Qt  # type: ignore
+from qtpy.QtCore import QEvent, QSize, Qt  # type: ignore
 from .._style import CONTAINER_PROPERTY, SECTION_SPACING, SPACING, caption, configure_box
 from .._utils import tr
 from qtpy.QtGui import (  # type: ignore
@@ -154,7 +154,14 @@ class HostRequirementsWidget(QWidget):  # pylint: disable=too-few-public-methods
         ] + [row.label for row in self.hardware_requirements_box.rows]
         width = max(label.sizeHint().width() for label in labels)
         for label in labels:
-            label.setFixedWidth(width)
+            label.setMinimumWidth(width)
+
+    def changeEvent(self, event):
+        # The labels were measured in the font this widget had when built, which a
+        # parent's font replaces once the widget is added to the dialog.
+        if event.type() == QEvent.FontChange:
+            self._align_row_labels()
+        super().changeEvent(event)
 
     def _on_mode_selection_use_custom_button_toggled(self, state):
         """

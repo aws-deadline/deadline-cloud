@@ -217,6 +217,22 @@ class TestHostRequirementsLayout:
         (width,) = widths
         assert width == max(row.label.sizeHint().width() for row in rows)
 
+    def test_labels_fit_a_larger_dialog_font(self, qtbot):
+        """The dialog's font, inherited once the widget is added, can be larger than the app's."""
+        from qtpy.QtWidgets import QVBoxLayout, QWidget
+
+        dialog = QWidget()
+        qtbot.addWidget(dialog)
+        font = dialog.font()
+        font.setPointSizeF(font.pointSizeF() * 1.4)
+        dialog.setFont(font)
+        widget = HostRequirementsWidget()
+        QVBoxLayout(dialog).addWidget(widget)
+        rows: list = [widget.os_requirements_box.os_row, widget.os_requirements_box.cpu_row]
+        rows += widget.hardware_requirements_box.rows
+        for row in rows:
+            assert row.label.minimumWidth() >= row.label.sizeHint().width()
+
     def test_optional_tip_lines_up_with_radio_text(self, qtbot):
         widget = HostRequirementsWidget()
         qtbot.addWidget(widget)

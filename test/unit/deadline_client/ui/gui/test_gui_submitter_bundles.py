@@ -66,7 +66,15 @@ def mock_auth_status(fresh_deadline_config):
         yield mock_instance
 
 
-def _create_dialog(qtbot, mock_auth_status, *, name, bundle_dir, callback=None):
+def _create_dialog(
+    qtbot,
+    mock_auth_status,
+    *,
+    name,
+    bundle_dir,
+    callback=None,
+    job_setup_widget_type=MockJobSettingsWidget,
+):
     """Helper to create a SubmitJobToDeadlineDialog with a given bundle."""
     with (
         patch(
@@ -86,7 +94,7 @@ def _create_dialog(qtbot, mock_auth_status, *, name, bundle_dir, callback=None):
             name=name,
         )
         dialog = SubmitJobToDeadlineDialog(
-            job_setup_widget_type=MockJobSettingsWidget,
+            job_setup_widget_type=job_setup_widget_type,
             initial_job_settings=settings,
             initial_shared_parameter_values={},
             auto_detected_attachments=AssetReferences(),
@@ -1331,6 +1339,15 @@ class TestStyle:
         assert "background: transparent;" in section._header.styleSheet()
         assert "color: red;" in section._header.styleSheet()
 
+    def test_a_callers_style_sheet_is_kept(self, submitter_dialog):
+        """An integration that themes the dialog keeps its sheet across font changes."""
+        submitter_dialog.setStyleSheet("QLabel { color: red; }")
+        font = submitter_dialog.font()
+        font.setPointSizeF(font.pointSizeF() + 4)
+        submitter_dialog.setFont(font)
+        QApplication.processEvents()
+        assert submitter_dialog.styleSheet() == "QLabel { color: red; }"
+
     def test_style_sheet_follows_a_theme_change(self, submitter_dialog):
         from deadline.client.ui._style import style_sheet
 
@@ -1523,9 +1540,16 @@ class TestReviewFollowUps:
         _set_screen_width(submitter_dialog, 4000)
         section = submitter_dialog.job_attachments_tab
         section.set_expanded(True)
-        qtbot.waitUntil(lambda: submitter_dialog.minimumWidth() > 400)
+        # The page can take several layout passes to settle (it does on Windows), so
+        # wait for the dialog to catch up rather than for its first fit.
+        qtbot.waitUntil(
+            lambda: (
+                submitter_dialog.minimumWidth()
+                >= submitter_dialog.page.minimumSizeHint().width()
+                > 400
+            )
+        )
         page_min = submitter_dialog.page.minimumSizeHint().width()
-        assert submitter_dialog.minimumWidth() >= page_min
         submitter_dialog.resize(300, submitter_dialog.height())
         assert submitter_dialog.width() >= page_min
 
@@ -1564,6 +1588,47 @@ class TestReviewFollowUps:
             assert ref() is None
         finally:
             gc.enable()
+
+    def test_tabs_text_of_a_missing_tab_is_empty(self, submitter_dialog):
+        """Like QTabWidget.tabText, an index with no tab gives an empty string."""
+        submitter_dialog.tabs.addTab(QLabel("extra"), "Extra")
+        assert submitter_dialog.tabs.tabText(1) == ""
+        assert submitter_dialog.tabs.tabText(-1) == ""
+
+    def test_tabs_exist_while_the_job_settings_are_built(self, qtbot, mock_auth_status):
+        """A job settings widget can add a tab to its parent dialog from its constructor."""
+
+        class AddsATab(MockJobSettingsWidget):
+            def __init__(self, initial_settings=None, parent=None):
+                super().__init__(initial_settings, parent)
+                parent.tabs.addTab(QLabel("Render passes"), "Passes")
+
+        dialog = _create_dialog(
+            qtbot,
+            mock_auth_status,
+            name="Simple UI with Job Attachments",
+            bundle_dir=SIMPLE_UI_WITH_JA,
+            job_setup_widget_type=AddsATab,
+        )
+        assert dialog.tabs.tabText(0) == "Passes"
+        assert dialog.page.isAncestorOf(dialog.tabs.widget(0))
+
+    def test_a_pending_width_fit_is_dropped_with_the_dialog(self, mock_auth_status):
+        """Deleting the dialog before the event loop runs doesn't run the fit on a dead page."""
+        from qtpy import shiboken  # type: ignore[attr-defined]
+
+        # Not registered with qtbot, which would try to close the deleted dialog.
+        dialog = _create_dialog(
+            MagicMock(),
+            mock_auth_status,
+            name="Simple UI with Job Attachments",
+            bundle_dir=SIMPLE_UI_WITH_JA,
+        )
+        dialog._schedule_fit_width_to_page()
+        assert dialog._fit_width_timer.isActive()
+        shiboken.delete(dialog)
+        # pytest-qt fails the test if the fit raises from inside the event loop.
+        QApplication.processEvents()
 
     def test_tabs_set_current_widget_opens_a_built_in_section(self, submitter_dialog):
         section = submitter_dialog.job_attachments_tab

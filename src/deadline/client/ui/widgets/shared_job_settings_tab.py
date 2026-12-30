@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 
 from qtpy.QtCore import QEvent, QObject, Qt, Signal  # type: ignore
 from qtpy.QtWidgets import (  # type: ignore
+    QAbstractScrollArea,
     QApplication,
     QComboBox,
     QFormLayout,
@@ -68,11 +69,23 @@ class _UnfocusedWheelPassThrough(QObject):
 
     def eventFilter(self, watched, event) -> bool:
         if event.type() == QEvent.Wheel and isinstance(watched, QWidget) and not watched.hasFocus():
-            parent = watched.parentWidget()
-            if parent is not None:
-                QApplication.sendEvent(parent, event)
+            # Qt only passes a wheel event up to the parent when it came from the
+            # window system, so hand it to the scroll area that should scroll.
+            scroll_area = _enclosing_scroll_area(watched)
+            if scroll_area is None:
+                event.ignore()
+            else:
+                QApplication.sendEvent(scroll_area.viewport(), event)
+                event.accept()
             return True
         return super().eventFilter(watched, event)
+
+
+def _enclosing_scroll_area(widget: QWidget) -> Optional[QAbstractScrollArea]:
+    parent = widget.parentWidget()
+    while parent is not None and not isinstance(parent, QAbstractScrollArea):
+        parent = parent.parentWidget()
+    return parent
 
 
 def _guard_wheel(guard: QObject, *controls: QWidget) -> None:
@@ -467,7 +480,7 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         # Settings most artists don't need to change, in a section of their own below
         # Job Properties. The section opens on its own when a value differs from the
         # default, so a non-default setting is never hidden from the user.
-        additional_properties_content = QWidget()
+        additional_properties_content = QWidget(self)
         additional_properties_layout = configure_form(QFormLayout(additional_properties_content))
         additional_properties_layout.addRow(
             self.max_failed_tasks_count_box_label, self.max_failed_tasks_count_box

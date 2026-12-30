@@ -158,7 +158,7 @@ class _TabsCompat:
         return len(self._sections)
 
     def tabText(self, index: int) -> str:
-        return self._sections[index][0]
+        return self._sections[index][0] if 0 <= index < len(self._sections) else ""
 
     def widget(self, index: int) -> Optional[QWidget]:
         return self._sections[index][1] if 0 <= index < len(self._sections) else None
@@ -322,7 +322,11 @@ class SubmitJobToDeadlineDialog(QDialog):
         attachments: AssetReferences,
         host_requirements: Optional[HostRequirements],
     ):
+        self._generated_style_sheet = ""
         self._apply_style_sheet()
+        # Compatibility for submitters that add their own tabs, including from their
+        # job settings widget's constructor; see _TabsCompat.
+        self.tabs = _TabsCompat(self)
         self.lyt = QVBoxLayout(self)
         self.lyt.setContentsMargins(GUTTER, GUTTER, GUTTER, GUTTER)
         self.lyt.setSpacing(SECTION_SPACING)
@@ -331,17 +335,23 @@ class SubmitJobToDeadlineDialog(QDialog):
         self.lyt.addLayout(man_layout)
         # One scrolling page: job settings first, then collapsed sections for the
         # settings most submissions leave alone. The dialog window is the container.
-        self.page_scroll = QScrollArea()
+        self.page_scroll = QScrollArea(self)
         self.page_scroll.setFrameShape(QFrame.NoFrame)
         self.page_scroll.setWidgetResizable(True)
         # The dialog widens to fit the page (see _fit_width_to_page); the scroll bar
         # is only for a page wider than the screen.
         self.page_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        self.page = QWidget()
+        self.page = QWidget(self.page_scroll)
         self.page_layout = QVBoxLayout(self.page)
         self.page_layout.setContentsMargins(0, 0, 0, 0)
         self.page_layout.setSpacing(SECTION_SPACING)
         self.page_scroll.setWidget(self.page)
+        # One timer, so a burst of layout changes measures the page once, and owned by
+        # the dialog, so a pending measure is dropped if the dialog is deleted.
+        self._fit_width_timer = QTimer(self)
+        self._fit_width_timer.setSingleShot(True)
+        self._fit_width_timer.setInterval(0)
+        self._fit_width_timer.timeout.connect(self._fit_width_to_page)
         self._page_watcher = _LayoutChangeWatcher(self)
         self._page_watcher.layout_changed.connect(self._schedule_fit_width_to_page)
         self.page.installEventFilter(self._page_watcher)
@@ -358,8 +368,6 @@ class SubmitJobToDeadlineDialog(QDialog):
             self._build_host_requirements_tab(host_requirements)
         self.page_layout.addStretch(1)
         self._page_stretch_count = 1
-        # Compatibility for submitters that added their own tabs; see _TabsCompat.
-        self.tabs = _TabsCompat(self)
 
         self.auth_status_box = DeadlineAuthenticationStatusWidget(self)
         self.auth_status_box.setTitle(tr("AWS profile"))
@@ -520,7 +528,7 @@ class SubmitJobToDeadlineDialog(QDialog):
         self.job_settings = job_setup_widget_type(
             initial_settings=initial_job_settings, parent=self
         )
-        self.job_settings_box = QGroupBox(tr("Job-specific settings"))
+        self.job_settings_box = QGroupBox(tr("Job-specific settings"), self.page)
         # Job settings widgets were built to fill a whole tab and may end in an
         # expanding spacer; keep the section only as tall as its content.
         self.job_settings_box.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
@@ -531,7 +539,9 @@ class SubmitJobToDeadlineDialog(QDialog):
         job_settings_layout.addWidget(self.job_settings)
         # Shown when the submitter has no job-specific settings, so the section
         # doesn't look broken or still loading.
-        self.job_settings_placeholder = QLabel(tr("This job has no job-specific settings."))
+        self.job_settings_placeholder = QLabel(
+            tr("This job has no job-specific settings."), self.job_settings_box
+        )
         placeholder_palette = self.job_settings_placeholder.palette()
         placeholder_palette.setColor(
             QPalette.WindowText, placeholder_palette.color(QPalette.PlaceholderText)
@@ -592,12 +602,17 @@ class SubmitJobToDeadlineDialog(QDialog):
     def _schedule_fit_width_to_page(self) -> None:
         # Measure on the next event-loop pass, once the page has been laid out; the
         # layouts' cached minimum sizes are stale until then.
-        QTimer.singleShot(0, self._fit_width_to_page)
+        self._fit_width_timer.start()
 
     def _apply_style_sheet(self) -> None:
+        current = self.styleSheet()
+        # A sheet the caller set replaces this one, and is theirs to keep.
+        if current not in ("", self._generated_style_sheet):
+            return
         sheet = style_sheet(self.font(), self.palette())
         # Setting an unchanged sheet would repolish every child for nothing.
-        if sheet != self.styleSheet():
+        if sheet != current:
+            self._generated_style_sheet = sheet
             self.setStyleSheet(sheet)
 
     def changeEvent(self, event) -> None:

@@ -376,7 +376,8 @@ class TestMergedInputList:
             ("/a/dir", "directory", "/a/dir/"),
             ("/a/dir/", "directory", "/a/dir/"),
             ("C:\\dir\\", "directory", "C:\\dir\\"),
-            ("C:\\dir", "directory", "C:\\dir/"),
+            ("C:\\dir", "directory", "C:\\dir\\"),
+            ("C:/dir", "directory", "C:/dir/"),
             ("/a/file", "file", "/a/file"),
         ],
     )

@@ -44,9 +44,10 @@ _OUTPUT_LIST_ROWS = 4
 
 
 def _display_path(path: str, kind: str) -> str:
-    """Directories end in "/" so they stand out from files in a mixed list."""
+    """Directories end in a separator so they stand out from files in a mixed list."""
     if kind == _DIRECTORY and not path.endswith(("/", "\\")):
-        return path + "/"
+        # The separator the path already uses, so Windows paths don't mix them.
+        return path + ("\\" if "\\" in path else "/")
     return path
 
 

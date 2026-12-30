@@ -25,7 +25,7 @@ class TestSharedJobSettingsControls:
         ), "No spin_button with the default Priority value of 50 found"
 
     def test_initial_state_combo_is_present(self, gui_submit: SubmitterDialog) -> None:
-        gui_submit.expand_section("Additional job properties")
+        # In Job Properties, which is always open: no section needs expanding.
         assert gui_submit.locator('static_text[name="Initial state"]').exists(), (
             "Initial state label not found"
         )

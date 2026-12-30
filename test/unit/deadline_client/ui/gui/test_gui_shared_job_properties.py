@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from qtpy.QtCore import QEvent, QObject, QPoint, QPointF, Qt  # type: ignore[attr-defined]
+from qtpy.QtCore import QPoint, QPointF, Qt  # type: ignore[attr-defined]
 from qtpy.QtGui import QWheelEvent  # type: ignore[attr-defined]
 from qtpy.QtWidgets import QApplication, QLabel, QLineEdit
 
@@ -403,21 +403,33 @@ class TestPrioritySlider:
         self._wheel_up(target)
         assert widget.priority_box.value() == 50
 
-    def test_unfocused_wheel_goes_to_parent(self, qtbot, widget):
-        """The wheel event is passed to the parent, so the page can still scroll."""
-        received = []
+    def test_unfocused_wheel_scrolls_the_page(self, qtbot, widget):
+        """Scrolling over an unfocused priority control scrolls the page instead."""
+        from qtpy.QtWidgets import QScrollArea
 
-        class Recorder(QObject):
-            def eventFilter(self, watched, event):
-                if event.type() == QEvent.Type.Wheel:
-                    received.append(watched)
-                return False
+        page = QScrollArea()
+        qtbot.addWidget(page)
+        page.setWidget(widget)
+        page.resize(widget.sizeHint().width(), 60)
+        page.show()
+        bar = page.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        assert bar.value() > 0
+        widget.priority_slider.clearFocus()
+        try:
+            event = self._wheel_up(widget.priority_slider)
+            assert event.isAccepted()
+            assert bar.value() < bar.maximum()
+            assert widget.priority_box.value() == 50
+        finally:
+            # The fixture owns the widget; don't let the scroll area delete it.
+            page.takeWidget()
 
-        recorder = Recorder()
-        parent = widget.priority_slider.parentWidget()
-        parent.installEventFilter(recorder)
-        self._wheel_up(widget.priority_slider)
-        assert parent in received
+    def test_unfocused_wheel_outside_a_scroll_area_is_left_to_the_parent(self, widget):
+        widget.priority_slider.clearFocus()
+        event = self._wheel_up(widget.priority_slider)
+        assert not event.isAccepted()
+        assert widget.priority_box.value() == 50
 
     def test_wheel_changes_value_with_focus(self, qtbot, widget):
         widget.show()

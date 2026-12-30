@@ -23,7 +23,7 @@ def collapsed_section(title: str, content: QWidget, parent: Optional[QWidget] = 
     content_layout = QWidget.layout(content)
     if content_layout is not None:
         content_layout.setContentsMargins(0, 0, 0, 0)
-    container = QGroupBox()
+    container = QGroupBox(section)
     container.setProperty(CONTAINER_PROPERTY, True)
     QVBoxLayout(container).addWidget(content)
     # The same gap below the header as below a box title.
