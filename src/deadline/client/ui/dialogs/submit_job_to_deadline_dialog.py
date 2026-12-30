@@ -50,11 +50,11 @@ from .._style import (
     GUTTER,
     MUTED_PROPERTY,
     SECTION_SPACING,
-    collapsed_section,
     flatten_group_boxes,
     style_sheet,
 )
 from .._utils import block_signals, tr
+from ..widgets._collapsed_section import collapsed_section
 from ...config import get_setting, set_setting, config_file
 from ...config.config_file import _SETTING_FARM_ID, _SETTING_QUEUE_ID
 from ...exceptions import UserInitiatedCancel, NonValidInputError

@@ -37,11 +37,11 @@ from ...config import config_file, get_setting
 from .._style import (
     SECTION_SPACING,
     caption,
-    collapsed_section,
     configure_box,
     configure_form,
 )
 from .._utils import tr
+from ._collapsed_section import collapsed_section
 from ..controllers import DeadlineUIController
 from ._deadline_list_combo_boxes import (
     DeadlineFarmListComboBoxController,

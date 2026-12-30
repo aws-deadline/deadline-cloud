@@ -718,8 +718,8 @@ class TestLayoutDefaults:
         widget = OpenJDParametersWidget(parameter_definitions=params)
         qtbot.addWidget(widget)
         widths = {control.label.minimumWidth() for control in widget.controls.values()}
-        assert len(widths) == 1
-        assert widths.pop() >= widget.controls["A much longer label"].label.sizeHint().width()
+        (width,) = widths
+        assert width >= widget.controls["A much longer label"].label.sizeHint().width()
 
     def test_labels_above_their_field_are_not_widened(self, qtbot):
         params = [_line_edit_param(name="A much longer label"), _multiline_param()]

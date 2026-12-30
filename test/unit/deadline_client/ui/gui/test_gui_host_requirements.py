@@ -211,9 +211,8 @@ class TestHostRequirementsLayout:
         rows: list = [widget.os_requirements_box.os_row, widget.os_requirements_box.cpu_row]
         rows += widget.hardware_requirements_box.rows
         widths = {row.label.minimumWidth() for row in rows}
-        assert len(widths) == 1
-        longest = max(row.label.sizeHint().width() for row in rows)
-        assert widths.pop() == longest
+        (width,) = widths
+        assert width == max(row.label.sizeHint().width() for row in rows)
 
     def test_optional_tip_lines_up_with_radio_text(self, qtbot):
         widget = HostRequirementsWidget()
