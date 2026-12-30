@@ -59,7 +59,10 @@ from ...job_bundle.parameters import (
 from ...job_bundle.parameters import (
     validate_job_parameter_value as _validate_job_parameter_value,
 )
+from .._style import SPACING as _SPACING
+from .._style import caption as _caption
 from .._utils import tr as _tr
+from .._utils import warning_banner_qss as _warning_banner_qss
 from .path_widgets import (
     DirectoryPickerWidget,
     InputFilePickerWidget,
@@ -112,10 +115,12 @@ class OpenJDParametersWidget(QWidget):
         *,
         parameter_definitions: list[JobParameter] = [],
         async_loading_state: str = "",
+        async_loading_error: bool = False,
     ):
         """
         Rebuilds the widget's UI to the new parameter_definitions, or to display the
-        async_loading_state message.
+        async_loading_state message. With async_loading_error, the message is shown
+        as a warning instead of a loading hint.
         """
         if parameter_definitions and async_loading_state:
             raise RuntimeError(
@@ -137,13 +142,16 @@ class OpenJDParametersWidget(QWidget):
         else:
             layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(_SPACING)
 
         self.controls: dict[str, Any] = {}
 
         if async_loading_state:
-            loading = QLabel(async_loading_state, self)
-            loading.setAlignment(Qt.AlignCenter)
-            loading.setMinimumSize(100, 30)
+            if async_loading_error:
+                loading = QLabel(async_loading_state, self)
+                loading.setStyleSheet(_warning_banner_qss(loading))
+            else:
+                loading = _caption(async_loading_state, self)
             loading.setTextInteractionFlags(Qt.TextSelectableByMouse)
             loading.setWordWrap(True)
             layout.addWidget(loading)
@@ -200,6 +208,10 @@ class OpenJDParametersWidget(QWidget):
 
             control = control_widget(self, parameter)
             self.controls[control.name()] = control
+            # Rows are spaced by the layouts they sit in, not by their own margins.
+            control_layout = QWidget.layout(control)
+            if control_layout is not None:
+                control_layout.setContentsMargins(0, 0, 0, 0)
             control.connect_parameter_changed(self._on_control_changed)
 
             if control_type_name != ControlType.HIDDEN.name:
@@ -223,7 +235,22 @@ class OpenJDParametersWidget(QWidget):
         if need_spacer:
             layout.addItem(QSpacerItem(0, 0, QSizePolicy.Minimum, QSizePolicy.Expanding))
 
+        self._align_row_labels()
         self.valid_parameters.emit(not self.invalid_parameter_names())
+
+    def _align_row_labels(self) -> None:
+        """Give side-by-side labels one width, so their fields line up across groups."""
+        labels = []
+        for control in self.controls.values():
+            label = getattr(control, "label", None)
+            row = QWidget.layout(control) if isinstance(control, QWidget) else None
+            if isinstance(label, QLabel) and isinstance(row, QHBoxLayout):
+                if row.indexOf(label) >= 0:
+                    labels.append(label)
+        if labels:
+            width = max(label.sizeHint().width() for label in labels)
+            for label in labels:
+                label.setMinimumWidth(width)
 
     def _on_control_changed(self, message: dict[str, Any]) -> None:
         self.parameter_changed.emit(message)
@@ -2099,4 +2126,6 @@ class _JobTemplateGroupLayout(QGroupBox):
     def __init__(self, parent: QWidget, group_name: str):
         super().__init__(parent)
         self.setTitle(group_name)
-        self.setLayout(QVBoxLayout())
+        layout = QVBoxLayout()
+        layout.setSpacing(_SPACING)
+        self.setLayout(layout)

@@ -163,7 +163,7 @@ class TestGuiSubmitterBundles:
 
     def test_settings_button_exists(self, submitter_dialog):
         """Verify the Settings button is present."""
-        assert submitter_dialog.settings_button.text() == "Settings..."
+        assert submitter_dialog.settings_button.text() == "Workstation settings..."
 
     def test_host_requirements_tab_hidden_by_default(self, submitter_dialog):
         """Verify host requirements tab is not shown by default."""
@@ -1150,7 +1150,7 @@ def _set_screen_width(dialog, width: int) -> None:
 class TestSinglePageLayout:
     """The submitter is one scrolling page with collapsed sections at the bottom."""
 
-    def test_farm_and_queue_are_rows_below_priority(self, submitter_dialog):
+    def test_farm_and_queue_are_rows_below_initial_state(self, submitter_dialog):
         props = submitter_dialog.shared_job_settings.shared_job_properties_box
         cloud = submitter_dialog.shared_job_settings.deadline_cloud_settings_box
 
@@ -1158,9 +1158,9 @@ class TestSinglePageLayout:
             row, _role = props.layout.getWidgetPosition(widget)
             return row
 
-        priority_row = row_of(props.priority_box_label)
-        assert row_of(cloud.farm_box_label) == priority_row + 1
-        assert row_of(cloud.queue_box_label) == priority_row + 2
+        initial_state_row = row_of(props.initial_status_box_label)
+        assert row_of(cloud.farm_box_label) == initial_state_row + 1
+        assert row_of(cloud.queue_box_label) == initial_state_row + 2
         # The old "Job submission settings" box no longer shows.
         assert cloud.isHidden()
 
@@ -1172,11 +1172,22 @@ class TestSinglePageLayout:
         queue_params_index = layout.indexOf(shared.queue_parameters_box)
         assert props_index < job_settings_index < queue_params_index
 
-    def test_page_scrolls_vertically_only(self, submitter_dialog):
+    def test_page_scrolls_sideways_only_when_needed(self, submitter_dialog):
         assert (
             submitter_dialog.page_scroll.horizontalScrollBarPolicy()
-            == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            == Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
+
+    def test_width_fits_a_section_that_grows_while_open(self, qtbot, submitter_dialog):
+        """A layout change inside the page, not only opening a section, refits the width."""
+        from qtpy.QtWidgets import QVBoxLayout
+
+        _set_screen_width(submitter_dialog, 4000)
+        submitter_dialog.resize(420, submitter_dialog.height())
+        extra = QWidget()
+        extra.setMinimumWidth(900)
+        QVBoxLayout(submitter_dialog.job_settings).addWidget(extra)
+        qtbot.waitUntil(lambda: submitter_dialog.minimumWidth() >= 900)
 
     def test_expanding_a_wide_section_widens_the_dialog(self, qtbot, submitter_dialog):
         _set_screen_width(submitter_dialog, 4000)
@@ -1212,31 +1223,27 @@ class TestFlattenGroupBoxes:
         layout.addWidget(untitled)
         return content, titled, untitled
 
-    def test_boxes_go_flat_and_untitled_lose_margins(self, qtbot):
-        from deadline.client.ui.dialogs.submit_job_to_deadline_dialog import _flatten_group_boxes
+    def test_boxes_go_flat_without_margins(self, qtbot):
+        from deadline.client.ui._style import flatten_group_boxes
 
         content, titled, untitled = self._content(qtbot)
-        _flatten_group_boxes(content, remove_frames=False)
+        flatten_group_boxes(content)
 
-        assert titled.isFlat() and untitled.isFlat()
-        untitled_margins = untitled.layout().contentsMargins()
-        assert (untitled_margins.left(), untitled_margins.top()) == (0, 0)
-        # Titled boxes keep indenting their rows under the title.
-        assert titled.layout().contentsMargins().left() == 9
-        assert titled.property("deadlineFrameless") is None
-
-    def test_remove_frames_scopes_style_to_flattened_boxes(self, qtbot):
-        from qtpy.QtWidgets import QGroupBox, QVBoxLayout
-
-        from deadline.client.ui.dialogs.submit_job_to_deadline_dialog import _flatten_group_boxes
-
-        content, titled, untitled = self._content(qtbot)
-        _flatten_group_boxes(content, remove_frames=True)
+        for box in (titled, untitled):
+            assert box.isFlat()
+            margins = box.layout().contentsMargins()
+            assert (margins.left(), margins.top(), margins.right()) == (0, 0, 0)
         assert titled.property("deadlineFrameless") == "titled"
         assert untitled.property("deadlineFrameless") == "untitled"
 
-        # A group box added later (like a custom host requirement card) isn't matched
-        # by the scoped style sheet, so it keeps its frame.
+    def test_boxes_added_later_keep_their_frame(self, qtbot):
+        """A custom host requirement card, added after flattening, still draws as a card."""
+        from qtpy.QtWidgets import QGroupBox, QVBoxLayout
+
+        from deadline.client.ui._style import flatten_group_boxes
+
+        content, titled, _untitled = self._content(qtbot)
+        flatten_group_boxes(content)
         card = QGroupBox("Card")
         QVBoxLayout(card)
         titled.layout().addWidget(card)
@@ -1246,7 +1253,7 @@ class TestFlattenGroupBoxes:
         """Some widgets assign self.layout = QVBoxLayout(self), hiding QWidget.layout()."""
         from qtpy.QtWidgets import QGroupBox, QVBoxLayout
 
-        from deadline.client.ui.dialogs.submit_job_to_deadline_dialog import _flatten_group_boxes
+        from deadline.client.ui._style import flatten_group_boxes
 
         class ShadowingBox(QGroupBox):
             def __init__(self):
@@ -1255,8 +1262,44 @@ class TestFlattenGroupBoxes:
 
         content = QWidget()
         qtbot.addWidget(content)
-        QVBoxLayout(content).addWidget(ShadowingBox())
-        _flatten_group_boxes(content, remove_frames=False)
+        box = ShadowingBox()
+        QVBoxLayout(content).addWidget(box)
+        flatten_group_boxes(content)
+        box_layout = QWidget.layout(box)
+        assert box_layout is not None
+        assert box_layout.contentsMargins().left() == 0
+
+
+class TestStyle:
+    """One style sheet and a few spacing constants keep the page consistent."""
+
+    def test_dialog_sets_the_style_sheet(self, submitter_dialog):
+        from deadline.client.ui._style import style_sheet
+
+        assert submitter_dialog.styleSheet() == style_sheet(submitter_dialog.font())
+
+    def test_style_sheet_uses_palette_colors(self, submitter_dialog):
+        """Colors come from the palette so a host application's theme applies."""
+        import re
+
+        assert not re.search(r"#[0-9a-fA-F]{3,6}\b", submitter_dialog.styleSheet())
+
+    def test_forms_use_the_standard_spacing(self, submitter_dialog):
+        from deadline.client.ui._style import SPACING
+
+        props = submitter_dialog.shared_job_settings.shared_job_properties_box
+        assert props.layout.verticalSpacing() == SPACING
+        assert props.layout.horizontalSpacing() == SPACING
+
+    def test_sections_use_one_box_for_their_content(self, submitter_dialog):
+        from qtpy.QtWidgets import QGroupBox
+
+        from deadline.client.ui._style import CONTAINER_PROPERTY
+
+        container = submitter_dialog.job_attachments_tab._content
+        assert isinstance(container, QGroupBox)
+        assert container.property(CONTAINER_PROPERTY) is True
+        assert container.title() == ""
 
 
 class TestJobSettingsPlaceholder:
@@ -1431,20 +1474,101 @@ class TestReviewFollowUps:
         """When the screen can't fit an open section, the page scrolls rather than clipping."""
         _set_screen_width(submitter_dialog, 300)
         submitter_dialog.job_attachments_tab.set_expanded(True)
-        qtbot.waitUntil(
-            lambda: (
-                submitter_dialog.page_scroll.horizontalScrollBarPolicy()
-                == Qt.ScrollBarPolicy.ScrollBarAsNeeded
-            )
-        )
+        qtbot.waitUntil(lambda: submitter_dialog.page.minimumSizeHint().width() > 400)
+        qtbot.wait(50)
         assert submitter_dialog.minimumWidth() == 400
+        assert (
+            submitter_dialog.page_scroll.horizontalScrollBarPolicy()
+            == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
 
-    def test_qt5_mac_style_name_counts_as_macos(self):
-        from deadline.client.ui.dialogs.submit_job_to_deadline_dialog import _MACOS_STYLE_NAMES
+    def test_tabs_compat_makes_no_reference_cycle(self):
+        """With the cyclic collector off, the dialog is still freed once unreferenced."""
+        import gc
+        import weakref
 
-        assert {"macos", "macintosh"} <= _MACOS_STYLE_NAMES
+        from deadline.client.ui.dialogs.submit_job_to_deadline_dialog import _TabsCompat
+
+        class Dialog:
+            def add_section(self, label, widget):
+                return MagicMock()
+
+        dialog = Dialog()
+        dialog.tabs = _TabsCompat(dialog)  # type: ignore[attr-defined, arg-type]
+        ref = weakref.ref(dialog)
+        gc.disable()
+        try:
+            del dialog
+            assert ref() is None
+        finally:
+            gc.enable()
+
+    def test_tabs_set_current_widget_opens_a_built_in_section(self, submitter_dialog):
+        section = submitter_dialog.job_attachments_tab
+        assert not section.is_expanded()
+        submitter_dialog.tabs.setCurrentWidget(section)
+        assert section.is_expanded()
 
     def test_shared_parameter_change_handled_once(self, submitter_dialog):
         submitter_dialog.job_settings.set_parameter_value = MagicMock()
         submitter_dialog.shared_job_settings.parameter_changed.emit({"name": "X", "value": 1})
         submitter_dialog.job_settings.set_parameter_value.assert_called_once()
+
+
+class TestJobSettingsGroupBoxes:
+    def test_group_boxes_in_job_settings_are_flat(self, qtbot, submitter_dialog):
+        """The section's box frames the settings, so boxes inside, even later ones, are flat."""
+        from qtpy.QtWidgets import QGroupBox, QVBoxLayout
+
+        group = QGroupBox("Render settings")
+        QVBoxLayout(group)
+        QVBoxLayout(submitter_dialog.job_settings).addWidget(group)
+        qtbot.waitUntil(lambda: group.property("deadlineFrameless") == "titled")
+        assert group.isFlat()
+
+
+class TestPixelSizedFonts:
+    """Host applications sometimes size their fonts in pixels."""
+
+    def test_caption_shrinks_a_pixel_sized_font(self, qtbot):
+        from qtpy.QtGui import QFont
+
+        from deadline.client.ui._style import caption
+
+        parent = QWidget()
+        qtbot.addWidget(parent)
+        font = QFont()
+        font.setPixelSize(20)
+        parent.setFont(font)
+        label = caption("Low", parent)
+        assert 0 < label.font().pixelSize() < 20
+
+    def test_style_sheet_uses_pixels_for_a_pixel_sized_font(self):
+        from qtpy.QtGui import QFont
+
+        from deadline.client.ui._style import style_sheet
+
+        font = QFont()
+        font.setPixelSize(20)
+        qss = style_sheet(font)
+        assert "font-size: 20px;" in qss
+        assert "-1" not in qss
+
+
+class TestFlattenRepolishes:
+    def test_box_shown_before_flattening_loses_its_frame_margin(self, qtbot):
+        """A box already polished picks up the flat style when flattened later."""
+        from qtpy.QtWidgets import QGroupBox, QLineEdit, QVBoxLayout
+
+        from deadline.client.ui._style import flatten_group_boxes, style_sheet
+
+        content = QWidget()
+        qtbot.addWidget(content)
+        content.setStyleSheet(style_sheet(content.font()))
+        box = QGroupBox()
+        QVBoxLayout(box).addWidget(QLineEdit())
+        QVBoxLayout(content).addWidget(box)
+        content.show()
+        framed_top = box.contentsRect().top()
+        flatten_group_boxes(content)
+        assert box.contentsRect().top() < framed_top

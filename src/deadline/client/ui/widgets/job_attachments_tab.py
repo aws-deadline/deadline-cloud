@@ -14,6 +14,7 @@ from qtpy.QtCore import Qt  # type: ignore
 from qtpy.QtWidgets import (  # type: ignore
     QAbstractItemView,
     QFileDialog,
+    QFileIconProvider,
     QHBoxLayout,
     QCheckBox,
     QListWidget,
@@ -26,6 +27,7 @@ from qtpy.QtWidgets import (  # type: ignore
 )
 
 from ...job_bundle.submission import AssetReferences
+from .._style import SECTION_SPACING, configure_box
 from .._utils import block_signals, tr
 
 logger = getLogger(__name__)
@@ -63,7 +65,8 @@ def _format_section_title(title: str, auto: int, added: int, selected: int) -> s
 
 
 def _set_visible_rows(list_widget: QListWidget, rows: int) -> None:
-    probe = QListWidgetItem("X")
+    # Measure a row like the real ones, which carry a file icon.
+    probe = QListWidgetItem(QFileIconProvider().icon(QFileIconProvider.File), "X")
     list_widget.addItem(probe)
     row_height = list_widget.sizeHintForRow(0)
     list_widget.takeItem(0)
@@ -117,10 +120,13 @@ class JobAttachmentsWidget(QWidget):
 
     def _build_ui(self) -> None:
         tab_layout = QVBoxLayout(self)
+        configure_box(tab_layout)
+        tab_layout.setSpacing(SECTION_SPACING)
         # The lists have fixed heights; keep the sections together at the top.
         tab_layout.setAlignment(Qt.AlignTop)
 
-        self.general_group = QGroupBox(tr("General submission settings"), self)
+        # Untitled: a single checkbox doesn't need a heading.
+        self.general_group = QGroupBox(self)
         tab_layout.addWidget(self.general_group)
         general_layout = QVBoxLayout(self.general_group)
         self.general_settings = JobAttachmentsGeneralWidget(self)
@@ -144,7 +150,9 @@ class JobAttachmentsWidget(QWidget):
         self.output_directories_group = QGroupBox(tr("Specify output directories"), self)
         tab_layout.addWidget(self.output_directories_group)
         output_layout = QVBoxLayout(self.output_directories_group)
-        self.output_directories_controls = JobAttachmentsControlsWidget(self)
+        self.output_directories_controls = JobAttachmentsControlsWidget(
+            self, add_text=tr("Add directory...")
+        )
         self.output_directories_controls.show_auto_detected.stateChanged.connect(
             self.show_auto_detected_change
         )
@@ -232,7 +240,8 @@ class JobAttachmentsWidget(QWidget):
 
     @staticmethod
     def _new_item(path: str, kind: str) -> QListWidgetItem:
-        item = QListWidgetItem(_display_path(path, kind))
+        icon_type = QFileIconProvider.Folder if kind == _DIRECTORY else QFileIconProvider.File
+        item = QListWidgetItem(QFileIconProvider().icon(icon_type), _display_path(path, kind))
         item.setData(_PATH_ROLE, path)
         item.setData(_KIND_ROLE, kind)
         return item
@@ -344,19 +353,23 @@ class JobAttachmentsControlsWidget(QWidget):
     Args:
         include_add_directory: Label the add button "Add files..." and add an
             "Add directory..." button beside it, for a list that holds both.
+        add_text: The add button's label when there is no "Add directory..." button.
     """
 
     def __init__(
-        self, parent: Optional[QWidget] = None, include_add_directory: bool = False
+        self,
+        parent: Optional[QWidget] = None,
+        include_add_directory: bool = False,
+        add_text: Optional[str] = None,
     ) -> None:
         super().__init__(parent=parent)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        configure_box(layout)
 
-        self.add = QPushButton(
-            tr("Add files...") if include_add_directory else tr("Add..."), parent=self
-        )
+        if include_add_directory:
+            add_text = tr("Add files...")
+        self.add = QPushButton(add_text or tr("Add..."), parent=self)
         layout.addWidget(self.add)
 
         self.add_directory: Optional[QPushButton] = None

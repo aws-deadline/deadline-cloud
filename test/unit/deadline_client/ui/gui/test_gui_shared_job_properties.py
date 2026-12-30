@@ -13,7 +13,6 @@ from qtpy.QtWidgets import QApplication, QLabel, QLineEdit
 
 from deadline.client.ui.widgets.shared_job_settings_tab import (
     SharedJobPropertiesWidget,
-    _priority_level_name,
 )
 
 
@@ -364,40 +363,21 @@ class TestPrioritySlider:
         assert widget.priority_slider.minimum() == 0
         assert widget.priority_slider.maximum() == 100
 
-    @pytest.mark.parametrize(
-        "priority, level",
-        [
-            (0, "Lowest"),
-            (19, "Lowest"),
-            (20, "Low"),
-            (39, "Low"),
-            (40, "Medium"),
-            (49, "Medium"),
-            (50, "Default"),
-            (51, "Medium"),
-            (60, "Medium"),
-            (61, "High"),
-            (80, "High"),
-            (81, "Highest"),
-            (100, "Highest"),
-        ],
-    )
-    def test_level_name(self, priority, level):
-        assert _priority_level_name(priority) == level
+    def test_low_and_high_captions_mark_the_ends(self, widget):
+        """Low and High label the slider's ends, in place of a readout of the value."""
+        assert widget.priority_low_label.text() == "Low"
+        assert widget.priority_high_label.text() == "High"
+        widget.show()
+        low = widget.priority_low_label.geometry()
+        high = widget.priority_high_label.geometry()
+        slider = widget.priority_slider.geometry()
+        assert low.left() <= slider.left() + 1
+        assert high.right() >= slider.right() - 1
+        assert low.bottom() <= slider.top()
 
-    def test_level_label_follows_value(self, widget):
-        """The read-only level label updates as the priority changes."""
-        assert widget.priority_level_label.text() == "Default"
-        widget.priority_slider.setValue(90)
-        assert widget.priority_level_label.text() == "Highest"
-        widget.set_parameter_value({"name": "deadline:priority", "value": 10})
-        assert widget.priority_level_label.text() == "Lowest"
-
-    def test_level_label_set_when_initial_priority_is_zero(self, qtbot):
-        """A priority of 0 emits no valueChanged from a fresh spin box; the label is still set."""
-        w = SharedJobPropertiesWidget(initial_settings=MockSettings(priority=0))
-        qtbot.addWidget(w)
-        assert w.priority_level_label.text() == "Lowest"
+    def test_captions_are_smaller_than_labels(self, widget):
+        caption_size = widget.priority_low_label.font().pointSizeF()
+        assert caption_size < widget.priority_box_label.font().pointSizeF()
 
     def _wheel_up(self, widget):
         center = QPointF(widget.rect().center())
@@ -453,11 +433,10 @@ class TestAdditionalJobProperties:
         assert not widget.additional_properties_section.is_expanded()
 
     def test_holds_advanced_rows(self, widget):
-        """Initial state, failed tasks, retries, and worker limit live in the section."""
+        """Failed tasks, retries, and worker limit live in the section."""
         content = widget.additional_properties_section._content
         assert content is not None
         for control in (
-            widget.initial_status_box,
             widget.max_failed_tasks_count_box,
             widget.max_retries_per_task_box,
             widget.max_worker_count_box,
@@ -465,10 +444,22 @@ class TestAdditionalJobProperties:
         ):
             assert content.isAncestorOf(control)
 
+    def test_initial_state_is_in_job_properties(self, widget):
+        """Initial state stays visible: it decides whether the job starts at all."""
+        content = widget.additional_properties_section._content
+        assert not content.isAncestorOf(widget.initial_status_box)
+        row, _role = widget.layout.getWidgetPosition(widget.initial_status_box)
+        priority_row, _role = widget.layout.getWidgetPosition(widget.priority_box_label)
+        assert row == priority_row + 1
+
+    def test_suspended_initial_state_keeps_it_collapsed(self, qtbot):
+        w = SharedJobPropertiesWidget(initial_settings=MockSettings(initial_status="SUSPENDED"))
+        qtbot.addWidget(w)
+        assert not w.additional_properties_section.is_expanded()
+
     @pytest.mark.parametrize(
         "overrides",
         [
-            {"initial_status": "SUSPENDED"},
             {"max_worker_count": 4},
             {"max_failed_tasks_count": 3},
             {"max_retries_per_task": 9},
@@ -482,7 +473,6 @@ class TestAdditionalJobProperties:
     @pytest.mark.parametrize(
         "parameter",
         [
-            {"name": "deadline:targetTaskRunStatus", "value": "SUSPENDED"},
             {"name": "deadline:maxWorkerCount", "value": 2},
             {"name": "deadline:maxFailedTasksCount", "value": 1},
             {"name": "deadline:maxRetriesPerTask", "value": 0},
@@ -511,18 +501,18 @@ class TestWorkerLimitWording:
         assert not widget.max_worker_count_box.isHidden()
 
 
-class TestAddRowsAfterPriority:
-    def test_rows_insert_below_priority_in_order(self, widget):
+class TestAddRows:
+    def test_rows_append_below_initial_state_in_order(self, widget):
         first, second = QLabel("First"), QLabel("Second")
-        widget.add_rows_after_priority([(first, QLineEdit()), (second, QLineEdit())])
+        widget.add_rows([(first, QLineEdit()), (second, QLineEdit())])
 
         def row_of(label):
             row, _role = widget.layout.getWidgetPosition(label)
             return row
 
-        priority_row = row_of(widget.priority_box_label)
-        assert row_of(first) == priority_row + 1
-        assert row_of(second) == priority_row + 2
+        initial_state_row = row_of(widget.initial_status_box_label)
+        assert row_of(first) == initial_state_row + 1
+        assert row_of(second) == initial_state_row + 2
 
 
 class TestAdditionalPropertiesDefaults:
@@ -548,3 +538,10 @@ class TestAdditionalPropertiesDefaults:
         )
         qtbot.addWidget(w)
         assert not w.additional_properties_section.is_expanded()
+
+
+class TestStandaloneJobProperties:
+    def test_additional_properties_are_laid_out_on_their_own(self, widget):
+        """Used without SharedJobSettingsWidget, the section is the box's last row."""
+        row, _role = widget.layout.getWidgetPosition(widget.additional_properties_section)
+        assert row == widget.layout.rowCount() - 1

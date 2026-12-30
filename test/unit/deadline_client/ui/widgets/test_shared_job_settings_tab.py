@@ -238,3 +238,28 @@ def test_queue_parameters_box_shown_while_loading(
     shared_job_settings_tab._handle_queue_parameters_loading(True)
 
     assert not shared_job_settings_tab.queue_parameters_box.isHidden()
+
+
+def test_queue_environment_error_is_a_warning(shared_job_settings_tab: SharedJobSettingsWidget):
+    """A failed load says what failed, as a warning rather than a loading hint."""
+    from qtpy.QtWidgets import QLabel
+
+    shared_job_settings_tab._handle_operation_failed("get_queue_parameters", RuntimeError("boom"))
+    box = shared_job_settings_tab.queue_parameters_box
+    assert box.async_loading_state == "Couldn't load queue environments: boom"
+    # The previous loading label is still a child until its deleteLater() runs.
+    (label,) = [w for w in box.findChildren(QLabel) if w.text() == box.async_loading_state]
+    assert "border" in label.styleSheet()
+    assert not box.isHidden()
+
+
+def test_additional_properties_sit_below_job_properties(
+    shared_job_settings_tab: SharedJobSettingsWidget,
+):
+    props = shared_job_settings_tab.shared_job_properties_box
+    section = props.additional_properties_section
+    row, _role = props.layout.getWidgetPosition(section)  # type: ignore[attr-defined]
+    assert row == -1
+    layout = shared_job_settings_tab.layout()
+    assert layout is not None
+    assert layout.indexOf(section) > layout.indexOf(props)

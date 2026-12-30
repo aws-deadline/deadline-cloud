@@ -705,3 +705,47 @@ class TestControlsAreNotInReferenceCycles:
         message = changed.call_args.args[0]
         assert message["name"] == "Value"
         assert message["value"] == expected
+
+
+class TestLayoutDefaults:
+    def test_side_by_side_labels_share_one_width(self, qtbot):
+        """Fields line up whatever their label lengths, across groups too."""
+        params = [
+            _line_edit_param(name="A", default="x"),
+            _line_edit_param(name="A much longer label", default="y"),
+            {**_int_spinbox_param(), "userInterface": {"control": "SPIN_BOX", "groupLabel": "G"}},
+        ]
+        widget = OpenJDParametersWidget(parameter_definitions=params)
+        qtbot.addWidget(widget)
+        widths = {control.label.minimumWidth() for control in widget.controls.values()}
+        assert len(widths) == 1
+        assert widths.pop() >= widget.controls["A much longer label"].label.sizeHint().width()
+
+    def test_labels_above_their_field_are_not_widened(self, qtbot):
+        params = [_line_edit_param(name="A much longer label"), _multiline_param()]
+        widget = OpenJDParametersWidget(parameter_definitions=params)
+        qtbot.addWidget(widget)
+        assert widget.controls["Notes"].label.minimumWidth() == 0
+
+    def test_loading_message_is_a_muted_caption(self, qtbot):
+        from qtpy.QtWidgets import QLabel
+
+        widget = OpenJDParametersWidget(async_loading_state="Loading...")
+        qtbot.addWidget(widget)
+        label = widget.findChild(QLabel)
+        assert label is not None
+        assert label.text() == "Loading..."
+        assert label.styleSheet() == ""
+        assert label.font().pointSizeF() < QLabel().font().pointSizeF()
+
+    def test_loading_error_is_a_warning_banner(self, qtbot):
+        from qtpy.QtWidgets import QLabel
+
+        widget = OpenJDParametersWidget()
+        qtbot.addWidget(widget)
+        widget.rebuild_ui(async_loading_state="Couldn't load", async_loading_error=True)
+        label = widget.findChild(QLabel)
+        assert label is not None
+        assert label.text() == "Couldn't load"
+        assert "border" in label.styleSheet()
+        assert widget.async_loading_state == "Couldn't load"

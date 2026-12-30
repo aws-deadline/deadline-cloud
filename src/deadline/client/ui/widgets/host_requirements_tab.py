@@ -11,12 +11,12 @@ from logging import getLogger
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from qtpy.QtCore import Qt  # type: ignore
+from qtpy.QtCore import QSize, Qt  # type: ignore
+from .._style import CONTAINER_PROPERTY, SECTION_SPACING, SPACING, caption, configure_box
 from .._utils import tr
 from qtpy.QtGui import (  # type: ignore
     QBrush,
     QDoubleValidator,
-    QFont,
     QIcon,
     QIntValidator,
     QRegularExpressionValidator,
@@ -38,6 +38,8 @@ from qtpy.QtWidgets import (  # type: ignore
     QSizePolicy,
     QSpacerItem,
     QSpinBox,
+    QStyle,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -99,6 +101,11 @@ class AddIcon(QIcon):
         super().__init__(file_path)
 
 
+def _stretched(size_hint: QSize) -> QSize:
+    """A list item size hint that takes the list's width instead of the widget's."""
+    return QSize(0, size_hint.height())
+
+
 class HostRequirementsWidget(QWidget):  # pylint: disable=too-few-public-methods
     """
     UI Elements that hold host requirements settings across all job types.
@@ -129,12 +136,25 @@ class HostRequirementsWidget(QWidget):  # pylint: disable=too-few-public-methods
         layout.addWidget(self.custom_requirements_box)
 
         layout.addItem(QSpacerItem(0, 0, QSizePolicy.Minimum, QSizePolicy.Expanding))
+        configure_box(layout)
+        layout.setSpacing(SECTION_SPACING)
+        self._align_row_labels()
 
         self.mode_selection_box.use_custom_button.toggled.connect(
             self._on_mode_selection_use_custom_button_toggled
         )
         if requirements is not None:
             self.set_requirements(requirements)
+
+    def _align_row_labels(self):
+        """Line up the OS and hardware rows' fields, which sit in separate boxes."""
+        labels = [
+            self.os_requirements_box.os_row.label,
+            self.os_requirements_box.cpu_row.label,
+        ] + [row.label for row in self.hardware_requirements_box.rows]
+        width = max(label.sizeHint().width() for label in labels)
+        for label in labels:
+            label.setFixedWidth(width)
 
     def _on_mode_selection_use_custom_button_toggled(self, state):
         """
@@ -197,7 +217,7 @@ class OverrideRequirementsWidget(QGroupBox):  # pylint: disable=too-few-public-m
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__("", parent)
-        self.layout = QVBoxLayout(self)
+        self.layout = configure_box(QVBoxLayout(self))
         self._build_ui()
 
     def _build_ui(self):
@@ -210,23 +230,19 @@ class OverrideRequirementsWidget(QGroupBox):  # pylint: disable=too-few-public-m
             tr("Run on worker hosts that meet the following requirements")
         )
         self.use_custom_button_tip = QHBoxLayout()
-        self.custom_button_tip_text = QLabel(tr("All fields below are optional"))
-        custom_button_label_font = self.custom_button_tip_text.font()
-        custom_button_label_font.setPointSize(10)
-        custom_button_label_font.setItalic(True)
-        custom_button_label_font.setWeight(QFont.Light)
-        self.custom_button_tip_text.setFont(custom_button_label_font)
+        self.custom_button_tip_text = caption(tr("All fields below are optional"), self)
         self.custom_button_tip_text.setWordWrap(True)
         self.custom_button_tip_text.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
-        self.custom_button_tip_text.setAlignment(Qt.AlignTop)
 
-        # account for 2pt spacing left/right of radio button
-        self.use_custom_button_tip.addSpacing(self.use_custom_button.iconSize().width() + 4)
+        # Indent the tip to the radio button's text.
+        style = self.use_custom_button.style()
+        indent = style.pixelMetric(
+            QStyle.PM_ExclusiveIndicatorWidth, None, self.use_custom_button
+        ) + style.pixelMetric(QStyle.PM_RadioButtonLabelSpacing, None, self.use_custom_button)
+        self.use_custom_button_tip.setContentsMargins(indent, 0, 0, 0)
         self.use_custom_button_tip.addWidget(self.custom_button_tip_text)
 
-        # Stack the components
         self.layout.addWidget(self.use_default_button)
-        self.layout.addSpacing(6)
         self.layout.addWidget(self.use_custom_button)
         self.layout.addLayout(self.use_custom_button_tip)
 
@@ -244,7 +260,7 @@ class OSRequirementsWidget(QGroupBox):
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__("", parent=parent)
-        self.layout = QVBoxLayout(self)
+        self.layout = configure_box(QVBoxLayout(self))
         self._build_ui()
 
     def _build_ui(self):
@@ -297,7 +313,7 @@ class HardwareRequirementsWidget(QGroupBox):  # pylint: disable=too-few-public-m
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(tr("Hardware requirements"), parent)
-        self.layout = QVBoxLayout(self)
+        self.layout = configure_box(QVBoxLayout(self))
         self._build_ui()
 
     def _build_ui(self):
@@ -308,12 +324,15 @@ class HardwareRequirementsWidget(QGroupBox):  # pylint: disable=too-few-public-m
         self.gpu_memory_row = HardwareRequirementsRowWidget(tr("GPU memory (GiB)"), self)
         self.scratch_space_row = HardwareRequirementsRowWidget(tr("Scratch space"), self)
 
-        # Add all rows to layout
-        self.layout.addWidget(self.cpu_row)
-        self.layout.addWidget(self.memory_row)
-        self.layout.addWidget(self.gpu_row)
-        self.layout.addWidget(self.gpu_memory_row)
-        self.layout.addWidget(self.scratch_space_row)
+        self.rows = [
+            self.cpu_row,
+            self.memory_row,
+            self.gpu_row,
+            self.gpu_memory_row,
+            self.scratch_space_row,
+        ]
+        for row in self.rows:
+            self.layout.addWidget(row)
 
     def get_requirements(self) -> List[Dict[str, Any]]:
         """
@@ -371,7 +390,7 @@ class CustomRequirementsWidget(QGroupBox):
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(tr("Custom host requirements"), parent)
-        self.layout = QVBoxLayout(self)
+        self.layout = configure_box(QVBoxLayout(self))
         self.attribute_index_numbers: set[int] = set()
         self.amount_index_numbers: set[int] = set()
         self._build_ui()
@@ -379,12 +398,13 @@ class CustomRequirementsWidget(QGroupBox):
     def _build_ui(self):
         # Add a label that will display tool tip when hovered above
         self.info = QLabel(
-            f"<html><img src={INFO_ICON_PATH} width='10' height='10'> More info</html>"
+            f"<html><img src={INFO_ICON_PATH} width='10' height='10'> "
+            f"<a href='#'>{tr('More info')}</a></html>",
+            self,
         )
-        info_font = self.info.font()
-        info_font.setPointSize(10)
-        self.info.setFont(info_font)
         self.info.setToolTip(CUSTOM_REQUIREMENT_TOOL_TIP)
+        # Touch screens and keyboards can't hover, so a click shows the tip too.
+        self.info.linkActivated.connect(self._show_info)
 
         self.info_row = QHBoxLayout()
         self.info_row.setAlignment(Qt.AlignLeft)
@@ -395,7 +415,8 @@ class CustomRequirementsWidget(QGroupBox):
         # - disable directly selecting list items
         # - no scroll bars
         self.list_widget = QListWidget(self)
-        self.list_widget.setSpacing(2)
+        # Each item gets this on every side, so cards end up SPACING apart.
+        self.list_widget.setSpacing(SPACING // 2)
         self.list_widget.setSelectionMode(QListView.NoSelection)
         self.list_widget.viewport().setAutoFillBackground(False)
         self.list_widget.setFrameStyle(QFrame.NoFrame)
@@ -406,12 +427,10 @@ class CustomRequirementsWidget(QGroupBox):
 
         # Add a row with Add Amount and Add Attribute buttons
         self.add_amount_button = QPushButton(tr("Add amount"))
-        self.add_amount_button.setFixedWidth(BUTTON_FIXED_WIDTH)
-
         self.add_attr_button = QPushButton(tr("Add attribute"))
-        self.add_attr_button.setFixedWidth(BUTTON_FIXED_WIDTH)
 
         self.buttons_row = QHBoxLayout()
+        configure_box(self.buttons_row)
         self.buttons_row.setAlignment(Qt.AlignLeft)
         self.buttons_row.addWidget(self.add_amount_button)
         self.buttons_row.addWidget(self.add_attr_button)
@@ -419,10 +438,12 @@ class CustomRequirementsWidget(QGroupBox):
         self.add_amount_button.clicked.connect(self._add_new_custom_amount)
         self.add_attr_button.clicked.connect(self._add_new_custom_attr)
 
-        # Add everything together
         self.layout.addLayout(self.info_row)
         self.layout.addWidget(self.list_widget)
         self.layout.addLayout(self.buttons_row)
+
+    def _show_info(self, _link: str):
+        QToolTip.showText(self.info.mapToGlobal(self.info.rect().bottomLeft()), self.info.toolTip())
 
     def _add_new_custom_amount(self):  # type: ignore
         # Return type CustomAmountWidget is not yet defined
@@ -446,7 +467,7 @@ class CustomRequirementsWidget(QGroupBox):
         else:
             raise NonValidInputError(f"Unexpected item type when adding new item: {type}")
 
-        list_item.setSizeHint(item.sizeHint())
+        list_item.setSizeHint(_stretched(item.sizeHint()))
 
         self.list_widget.addItem(list_item)
         self.list_widget.setItemWidget(list_item, item)
@@ -478,7 +499,10 @@ class CustomRequirementsWidget(QGroupBox):
             for i in range(self.list_widget.count()):
                 widget = self.list_widget.itemWidget(self.list_widget.item(i))
                 if widget is not None:
-                    current_height += widget.height() + 2 * self.list_widget.spacing()
+                    current_height += (
+                        self.list_widget.item(i).sizeHint().height()
+                        + 2 * self.list_widget.spacing()
+                    )
 
             self.list_widget.setFixedHeight(current_height + 2 * self.list_widget.frameWidth())
 
@@ -537,15 +561,18 @@ class CustomCapabilityWidget(QGroupBox):
         self.list_item = list_item
         self.item_number = item_number
 
-        self.layout = QVBoxLayout(self)
-        self.layout.setContentsMargins(0, 0, 0, 0)
+        # A card with a frame and no title, holding a title row of its own.
+        self.setProperty(CONTAINER_PROPERTY, True)
+        self.layout = configure_box(QVBoxLayout(self))
+        self.layout.setContentsMargins(SPACING, SPACING, SPACING, SPACING)
         self.title_label = QLabel(f"{capability_type} {item_number}")
         self.title_label.setStyleSheet("font-weight: bold")
 
-        self.delete_button = QPushButton(tr("Delete"))
+        self.delete_button = QPushButton(tr("Remove"))
         self.delete_button.clicked.connect(self._delete)
 
         self.title_row = QHBoxLayout()
+        configure_box(self.title_row)
         self.title_row.addWidget(self.title_label)
         self.title_row.addStretch()
         self.title_row.addWidget(self.delete_button)
@@ -573,10 +600,8 @@ class CustomAmountWidget(CustomCapabilityWidget):
 
     def _build_ui(self):
         # Name / Value
-        self.name_label = QLabel(tr("Amount name"))
-        self.name_label.setFixedWidth(LABEL_FIXED_WIDTH)
+        self.name_label = QLabel(tr("Name"))
         self.name_line_edit = QLineEdit()
-        self.name_line_edit.setFixedWidth(LABEL_FIXED_WIDTH)
         self.name_line_edit.setValidator(QRegularExpressionValidator(AMOUNT_CAPABILITY_NAME_REGEX))
         assert (100 - len(AMOUNT_CAPABILITY_PREFIX)) > 0
         self.name_line_edit.setMaxLength(100 - len(AMOUNT_CAPABILITY_PREFIX))
@@ -589,35 +614,37 @@ class CustomAmountWidget(CustomCapabilityWidget):
         self.min_spin_box = OptionalDoubleSpinBox(
             min=0, max=MAX_INT_VALUE, decimal=DECIMAL_VALUE, parent=self
         )
-        self.min_spin_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.max_spin_box = OptionalDoubleSpinBox(
             min=0, max=MAX_INT_VALUE, decimal=DECIMAL_VALUE, parent=self
         )
-        self.max_spin_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
         self.min_max_row = QHBoxLayout()
+        configure_box(self.min_max_row)
         self.min_max_row.addWidget(self.min_label)
         self.min_max_row.addWidget(self.min_spin_box)
         self.min_max_row.addWidget(self.max_label)
         self.min_max_row.addWidget(self.max_spin_box)
 
-        self.name_column = QVBoxLayout()
-        self.name_column.setContentsMargins(2, 0, 0, 0)
+        self.name_column = QHBoxLayout()
+        configure_box(self.name_column)
         self.name_column.addWidget(self.name_label)
-        self.name_column.addWidget(self.name_line_edit)
+        self.name_column.addWidget(self.name_line_edit, 1)
 
         self.value_column = QVBoxLayout()
-        self.value_column.setContentsMargins(0, 0, 0, 0)
-        self.value_column.addStretch()
+        configure_box(self.value_column)
         self.value_column.addLayout(self.min_max_row)
 
+        # Name [        ]  Min [    ]  Max [    ]
+        # The spin boxes' size hints fit their huge range; share the row by stretch instead.
+        for spin_box in (self.min_spin_box, self.max_spin_box):
+            spin_box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            spin_box.setMinimumWidth(spin_box.fontMetrics().horizontalAdvance("0000000"))
+        self.min_max_row.setStretch(1, 1)
+        self.min_max_row.setStretch(3, 1)
         self.columns = QHBoxLayout()
-        self.columns.setContentsMargins(0, 0, 0, 15)
-
-        self.columns.addLayout(self.name_column)
-        self.columns.addLayout(self.value_column)
-
-        # LineEdit  / LineEdit / Optional [X]
+        configure_box(self.columns)
+        self.columns.addLayout(self.name_column, 1)
+        self.columns.addLayout(self.value_column, 1)
         self.layout.addLayout(self.columns)
 
     @property
@@ -707,14 +734,12 @@ class CustomAttributeWidget(CustomCapabilityWidget):
 
     def _build_ui(self):
         # Name / Value / All / Any
-        self.name_label = QLabel(tr("Attribute name"))
-        self.name_label.setFixedWidth(LABEL_FIXED_WIDTH)
+        self.name_label = QLabel(tr("Name"))
         self.value_label = QLabel(tr("Value(s)"))
         self.all_of_button = HoverRadioButton(tr("All"))
         self.all_of_button.setChecked(True)
         self.any_of_button = HoverRadioButton(tr("Any"))
         self.name_line_edit = QLineEdit()
-        self.name_line_edit.setFixedWidth(LABEL_FIXED_WIDTH)
         assert (100 - len(ATTRIBUTE_CAPABILITY_PREFIX)) > 0
         self.name_line_edit.setMaxLength(100 - len(ATTRIBUTE_CAPABILITY_PREFIX))
         self.name_line_edit.setValidator(
@@ -723,6 +748,7 @@ class CustomAttributeWidget(CustomCapabilityWidget):
         self.add_value_button = None
 
         self.top_row = QHBoxLayout()
+        configure_box(self.top_row)
         self.top_row.addWidget(self.value_label)
 
         self.top_row.addStretch()
@@ -738,29 +764,24 @@ class CustomAttributeWidget(CustomCapabilityWidget):
         self.value_list_widget.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.value_list_widget.setSizeAdjustPolicy(QListWidget.AdjustToContents)
 
-        self.name_column = QVBoxLayout()
-        self.name_column.setContentsMargins(2, 0, 0, 0)
-        self.name_column.setAlignment(Qt.AlignTop)
+        self.name_column = QHBoxLayout()
+        configure_box(self.name_column)
         self.name_column.addWidget(self.name_label)
-        self.name_column.addWidget(self.name_line_edit)
+        self.name_column.addWidget(self.name_line_edit, 1)
 
         self.value_column = QVBoxLayout()
-        self.value_column.setContentsMargins(0, 0, 0, 0)
+        configure_box(self.value_column)
         self.value_column.addLayout(self.top_row)
         self.value_column.addWidget(self.value_list_widget)
-
-        # Reduce the spacing between top row and value list
-        self.value_column.setSpacing(2)
 
         self.columns_widget = QWidget(self)
         self.value_column_widget = QWidget(self.columns_widget)
         self.value_column_widget.setLayout(self.value_column)
         self.columns = QVBoxLayout()
-        self.columns.setContentsMargins(0, 15, 0, 0)
+        configure_box(self.columns)
         self.columns.addLayout(self.name_column)
         self.columns.addWidget(self.value_column_widget)
 
-        # LineEdit  / LineEdit / Optional [X]
         self.columns_widget.setLayout(self.columns)
         self.layout.addWidget(self.columns_widget)
         self._add_value()
@@ -793,7 +814,7 @@ class CustomAttributeWidget(CustomCapabilityWidget):
         )
         self.columns_widget.adjustSize()
         self.adjustSize()
-        self.list_item.setSizeHint(self.sizeHint())
+        self.list_item.setSizeHint(_stretched(self.sizeHint()))
         self._parent.resize_list_to_fit()
 
     def _move_add_button_to_last_item(self):
@@ -946,7 +967,6 @@ class CustomAttributeValueWidget(QWidget):
         self.value_list_item = value_list_item
 
         self.line_edit = QLineEdit()
-        self.line_edit.setFixedWidth(LABEL_FIXED_WIDTH + 20)
         self.line_edit.setMaxLength(100)
         self.line_edit.setValidator(QRegularExpressionValidator(ATTRIBUTE_CAPABILITY_VALUE_REGEX))
 
@@ -954,12 +974,10 @@ class CustomAttributeValueWidget(QWidget):
         self.remove_button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.remove_button.clicked.connect(self._remove)
 
-        self.layout = QHBoxLayout(self)
-        self.layout.setContentsMargins(2, 0, 0, 0)
-        self.layout.addWidget(self.line_edit)
+        self.layout = configure_box(QHBoxLayout(self))
+        self.layout.addWidget(self.line_edit, 1)
         self.layout.addWidget(self.remove_button)
         self.layout.addStretch()
-        self.layout.setAlignment(Qt.AlignLeft)
 
     def _remove(self):
         self._parent.remove_value_item(self.value_list_item)
@@ -979,14 +997,11 @@ class OSRequirementRowWidget(QWidget):
 
     def __init__(self, label: str, items: List[str], parent: Optional[QWidget] = None):
         super().__init__(parent)
-        self.layout = QHBoxLayout(self)
-        # remove default spaces around BoxLayout
-        self.layout.setContentsMargins(0, 0, 0, 0)
+        self.layout = configure_box(QHBoxLayout(self))
         self._build_ui(label, items)
 
     def _build_ui(self, label: str, items: List[str]):
         self.label = QLabel(label)
-        self.label.setFixedWidth(LABEL_FIXED_WIDTH)
         self.combo_box = OptionalMultiSelectComboBox(items, parent=self)
         self.layout.addWidget(self.label)
         self.layout.addWidget(self.combo_box)
@@ -1003,14 +1018,11 @@ class HardwareRequirementsRowWidget(QWidget):
 
     def __init__(self, label: str, parent: Optional[QWidget] = None):
         super().__init__(parent)
-        self.layout = QHBoxLayout(self)
-        # remove default spaces around BoxLayout
-        self.layout.setContentsMargins(0, 0, 0, 0)
+        self.layout = configure_box(QHBoxLayout(self))
         self._build_ui(label)
 
     def _build_ui(self, label: str):
         self.label = QLabel(label)
-        self.label.setFixedWidth(LABEL_FIXED_WIDTH)
 
         # Create "Min" label, and set label to fixed width
         self.min_label = QLabel("Min")

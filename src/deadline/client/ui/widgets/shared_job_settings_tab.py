@@ -14,6 +14,7 @@ from qtpy.QtWidgets import (  # type: ignore
     QApplication,
     QComboBox,
     QFormLayout,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -26,7 +27,6 @@ from qtpy.QtWidgets import (  # type: ignore
     QWidget,
 )
 
-from .expandable_section import ExpandableSection
 from .radio_button_widget import HoverRadioButton
 
 from ...api._queue_parameters import (
@@ -34,6 +34,13 @@ from ...api._queue_parameters import (
     _apply_deadline_cloud_v2_channel_migration,
 )
 from ...config import config_file, get_setting
+from .._style import (
+    SECTION_SPACING,
+    caption,
+    collapsed_section,
+    configure_box,
+    configure_form,
+)
 from .._utils import tr
 from ..controllers import DeadlineUIController
 from ._deadline_list_combo_boxes import (
@@ -45,30 +52,10 @@ from .openjd_parameters_widget import OpenJDParametersWidget
 
 _logger = getLogger(__name__)
 
-# Vertical gap between the boxes on the submitter page.
-_SECTION_SPACING = 12
 
-
-# Job priority runs from 0 to 100 (default 50). The level name shown next to
-# the value: 0-19 Lowest, 20-39 Low, 40-60 Medium (50 shows Default),
-# 61-80 High, 81-100 Highest.
 def _is_default_setting(value: int, setting_name: str) -> bool:
     defaults = {get_setting(setting_name), config_file.get_setting_default(setting_name)}
     return str(value) in defaults
-
-
-def _priority_level_name(priority: int) -> str:
-    if priority == 50:
-        return tr("Default")
-    if priority < 20:
-        return tr("Lowest")
-    if priority < 40:
-        return tr("Low")
-    if priority <= 60:
-        return tr("Medium")
-    if priority <= 80:
-        return tr("High")
-    return tr("Highest")
 
 
 class _UnfocusedWheelPassThrough(QObject):
@@ -132,7 +119,9 @@ class SharedJobSettingsWidget(QWidget):  # pylint: disable=too-few-public-method
     ):
         super().__init__(parent=parent)
         layout = QVBoxLayout(self)
-        # Gaps between the boxes come from explicit _SECTION_SPACING spacers only.
+        layout.setContentsMargins(0, 0, 0, 0)
+        # Gaps between the boxes come from explicit SECTION_SPACING spacers only, so
+        # a hidden box leaves no gap.
         layout.setSpacing(0)
 
         # This is a dictionary {<name>: <value>} containing values to
@@ -145,18 +134,18 @@ class SharedJobSettingsWidget(QWidget):  # pylint: disable=too-few-public-method
             initial_settings=initial_settings, parent=self
         )
         layout.addWidget(self.shared_job_properties_box)
-
-        # Breathing room between the Job Properties container and the sections below it.
-        layout.addSpacing(_SECTION_SPACING)
+        layout.addSpacing(SECTION_SPACING)
+        layout.addWidget(self.shared_job_properties_box._take_additional_properties_section())
+        layout.addSpacing(SECTION_SPACING)
         # Position for the submitter's job-specific settings, set with
         # set_job_specific_settings_widget, directly below Job Properties.
         self._sections_layout = layout
         self._job_specific_settings_index = layout.count()
 
-        # The farm and queue selectors show as rows in Job Properties, below Priority.
+        # The farm and queue selectors show as the last rows of Job Properties.
         # DeadlineCloudSettingsWidget still owns their behavior; its own box stays hidden.
         self.deadline_cloud_settings_box = DeadlineCloudSettingsWidget(parent=self)
-        self.shared_job_properties_box.add_rows_after_priority(
+        self.shared_job_properties_box.add_rows(
             [
                 (
                     self.deadline_cloud_settings_box.farm_box_label,
@@ -178,12 +167,12 @@ class SharedJobSettingsWidget(QWidget):  # pylint: disable=too-few-public-method
         )
 
         self.queue_parameters_box = OpenJDParametersWidget(
-            async_loading_state="Loading Queue Environments...", parent=self
+            async_loading_state=tr("Loading queue environments..."), parent=self
         )
         # Separates the queue parameters from the job-specific settings above them;
         # collapsed along with an empty queue parameters box.
         self._queue_parameters_spacer = QSpacerItem(
-            0, _SECTION_SPACING, QSizePolicy.Minimum, QSizePolicy.Fixed
+            0, SECTION_SPACING, QSizePolicy.Minimum, QSizePolicy.Fixed
         )
         layout.addItem(self._queue_parameters_spacer)
         layout.addWidget(self.queue_parameters_box)
@@ -255,7 +244,7 @@ class SharedJobSettingsWidget(QWidget):  # pylint: disable=too-few-public-method
             or load_new_bundle
         ):
             self._rebuild_queue_parameters_box(
-                async_loading_state="Reloading Queue Environments..."
+                async_loading_state=tr("Loading queue environments...")
             )
             self._start_load_queue_parameters()
 
@@ -267,14 +256,16 @@ class SharedJobSettingsWidget(QWidget):  # pylint: disable=too-few-public-method
         has_content = any(item is not None and item.widget() is not None for item in items)
         self.queue_parameters_box.setVisible(has_content)
         self._queue_parameters_spacer.changeSize(
-            0, _SECTION_SPACING if has_content else 0, QSizePolicy.Minimum, QSizePolicy.Fixed
+            0, SECTION_SPACING if has_content else 0, QSizePolicy.Minimum, QSizePolicy.Fixed
         )
         self._sections_layout.invalidate()
 
     def _handle_queue_parameters_loading(self, is_loading: bool) -> None:
         """Handle loading state changes from the controller."""
         if is_loading:
-            self._rebuild_queue_parameters_box(async_loading_state="Loading Queue Environments...")
+            self._rebuild_queue_parameters_box(
+                async_loading_state=tr("Loading queue environments...")
+            )
 
     def _handle_operation_failed(self, operation_name: str, error: BaseException) -> None:
         """Handle operation failures from the controller."""
@@ -282,9 +273,10 @@ class SharedJobSettingsWidget(QWidget):  # pylint: disable=too-few-public-method
             self.__valid_queue = False
             self.valid_parameters.emit(False)
             self._rebuild_queue_parameters_box(
-                async_loading_state="Error loading queue environments: {}\n\nError traceback: {}".format(
-                    "Invalid queue parameters", error
-                )
+                async_loading_state=tr("Couldn't load queue environments: {error}").format(
+                    error=error
+                ),
+                async_loading_error=True,
             )
 
     def _start_load_queue_parameters(self):
@@ -379,8 +371,7 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         self.refresh_ui(initial_settings)
 
     def _build_ui(self):
-        self.layout = QFormLayout(self)
-        self.layout.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        self.layout = configure_form(QFormLayout(self))
 
         self.sub_name_edit = QLineEdit()
         self.sub_name_edit.setMaxLength(128)
@@ -391,8 +382,8 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         self.desc_edit.setMaxLength(2048)
         self.layout.addRow(self.desc_label, self.desc_edit)
 
-        # Priority: a slider (right = higher) kept in sync with a spin box for exact
-        # entry, plus a read-only level name so dragging shows what the value means.
+        # Priority: a slider (right is higher, as its captions say) kept in sync with
+        # a spin box for exact entry.
         self.priority_box_label = QLabel(tr("Priority"))
         self.priority_box_label.setToolTip(
             tr(
@@ -409,27 +400,31 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         self.priority_box.setRange(0, 100)
         self._wheel_guard = _UnfocusedWheelPassThrough(self)
         _guard_wheel(self._wheel_guard, self.priority_slider, self.priority_box)
-        self.priority_level_label = QLabel(parent=self)
-        # Fixed width so the slider doesn't shift as the level text changes length.
-        self.priority_level_label.setMinimumWidth(
-            max(
-                self.priority_level_label.fontMetrics().horizontalAdvance(
-                    _priority_level_name(value)
-                )
-                for value in (0, 20, 40, 50, 61, 81)
-            )
-        )
         self.priority_slider.valueChanged.connect(self.priority_box.setValue)
         self.priority_box.valueChanged.connect(self.priority_slider.setValue)
-        self.priority_box.valueChanged.connect(self._update_priority_level_label)
-        self._update_priority_level_label(self.priority_box.value())
-        priority_layout = QHBoxLayout()
-        priority_layout.addWidget(self.priority_slider, stretch=1)
-        priority_layout.addWidget(self.priority_box)
-        priority_layout.addWidget(self.priority_level_label)
+        self.priority_low_label = caption(tr("Low"), self)
+        self.priority_high_label = caption(tr("High"), self)
+        captions = QHBoxLayout()
+        captions.setContentsMargins(0, 0, 0, 0)
+        captions.addWidget(self.priority_low_label)
+        captions.addStretch(1)
+        captions.addWidget(self.priority_high_label)
+        priority_layout = QGridLayout()
+        configure_box(priority_layout)
+        priority_layout.setVerticalSpacing(0)
+        priority_layout.addLayout(captions, 0, 0)
+        priority_layout.addWidget(self.priority_slider, 1, 0)
+        priority_layout.addWidget(self.priority_box, 1, 1)
+        # Line the label up with the slider, below the captions.
+        self.priority_box_label.setContentsMargins(
+            0, self.priority_low_label.sizeHint().height(), 0, 0
+        )
         self.layout.addRow(self.priority_box_label, priority_layout)
-        # Rows added with add_rows_after_priority go here.
-        self._next_row_after_priority = self.layout.rowCount()
+
+        self.initial_status_box_label = QLabel(tr("Initial state"))
+        self.initial_status_box = QComboBox(parent=self)
+        self.initial_status_box.addItems(["READY", "SUSPENDED"])
+        self.layout.addRow(self.initial_status_box_label, self.initial_status_box)
 
         self.max_failed_tasks_count_box_label = QLabel(tr("Maximum failed tasks count"))
         self.max_failed_tasks_count_box_label.setToolTip(
@@ -464,47 +459,50 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
             self.limited_max_worker_count_radio_button_toggled
         )
         limited_row = QHBoxLayout()
+        configure_box(limited_row)
         limited_row.addWidget(self.limited_max_worker_count)
         limited_row.addWidget(self.max_worker_count_box)
         limited_row.addStretch(1)
-        self.max_worker_count_layout = QVBoxLayout()
-        self.max_worker_count_layout.addWidget(self.unlimited_max_worker_count)
-        self.max_worker_count_layout.addLayout(limited_row)
 
-        self.initial_status_box_label = QLabel(tr("Initial state"))
-        self.initial_status_box = QComboBox(parent=self)
-        self.initial_status_box.addItems(["READY", "SUSPENDED"])
-
-        # Settings most artists don't need to change are collapsed by default. The
-        # section opens on its own when a value differs from the default, so a
-        # non-default setting is never hidden from the user.
-        self.additional_properties_section = ExpandableSection(
-            tr("Additional job properties"), parent=self
-        )
+        # Settings most artists don't need to change, in a section of their own below
+        # Job Properties. The section opens on its own when a value differs from the
+        # default, so a non-default setting is never hidden from the user.
         additional_properties_content = QWidget()
-        additional_properties_layout = QFormLayout(additional_properties_content)
-        additional_properties_layout.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
-        additional_properties_layout.addRow(self.initial_status_box_label, self.initial_status_box)
+        additional_properties_layout = configure_form(QFormLayout(additional_properties_content))
         additional_properties_layout.addRow(
             self.max_failed_tasks_count_box_label, self.max_failed_tasks_count_box
         )
         additional_properties_layout.addRow(
             self.max_retries_per_task_box_label, self.max_retries_per_task_box
         )
+        # One radio button per row, so the label lines up with the first.
         additional_properties_layout.addRow(
-            self.max_worker_count_box_label, self.max_worker_count_layout
+            self.max_worker_count_box_label, self.unlimited_max_worker_count
         )
-        self.additional_properties_section.set_content(additional_properties_content)
+        additional_properties_layout.addRow("", limited_row)
+        self.additional_properties_section = collapsed_section(
+            tr("Additional job properties"), additional_properties_content, parent=self
+        )
+        # The last row on its own; SharedJobSettingsWidget moves it below the box.
         self.layout.addRow(self.additional_properties_section)
 
-    def add_rows_after_priority(self, rows: List[tuple[QWidget, QWidget]]) -> None:
-        """Insert (label, field) rows directly below Priority, in order."""
-        for label, field in rows:
-            self.layout.insertRow(self._next_row_after_priority, label, field)
-            self._next_row_after_priority += 1
+    def _take_additional_properties_section(self) -> QWidget:
+        """Remove the Additional job properties section from this box, to place elsewhere."""
+        row, _role = self.layout.getWidgetPosition(self.additional_properties_section)
+        if row >= 0:
+            self.layout.takeRow(row)
+        return self.additional_properties_section
 
-    def _update_priority_level_label(self, value: int):
-        self.priority_level_label.setText(_priority_level_name(value))
+    def add_rows(self, rows: List[tuple[QWidget, QWidget]]) -> None:
+        """Add (label, field) rows to the end of Job Properties, in order."""
+        section_row, _role = self.layout.getWidgetPosition(self.additional_properties_section)
+        for label, field in rows:
+            if section_row >= 0:
+                # Keep the Additional job properties section last.
+                self.layout.insertRow(section_row, label, field)
+                section_row += 1
+            else:
+                self.layout.addRow(label, field)
 
     def _expand_additional_properties_if_non_default(self):
         """Open the Additional job properties section if any setting in it isn't the default.
@@ -514,8 +512,7 @@ class SharedJobPropertiesWidget(QGroupBox):  # pylint: disable=too-few-public-me
         often hard-code the built-in value.
         """
         if (
-            self.initial_status_box.currentText() != "READY"
-            or self.limited_max_worker_count.isChecked()
+            self.limited_max_worker_count.isChecked()
             or not _is_default_setting(
                 self.max_failed_tasks_count_box.value(), "settings.max_failed_tasks_count"
             )
@@ -711,14 +708,7 @@ class DeadlineCloudSettingsWidget(QGroupBox):
     def __init__(self, *, parent: Optional[QWidget] = None):
         super().__init__(tr("Job submission settings"), parent=parent)
         self.deadline_settings: Dict[str, Any] = {"counter": -1}
-        self.layout = QFormLayout(self)
-        self.layout.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
-        # Keep the farm/queue selectors visually close together, and trim the
-        # top/bottom padding inside the group box (~50% of the default 11px) so there
-        # isn't excess space above and below the selectors.
-        self.layout.setVerticalSpacing(4)
-        margins = self.layout.contentsMargins()
-        self.layout.setContentsMargins(margins.left(), 6, margins.right(), 6)
+        self.layout = configure_form(QFormLayout(self))
 
         # Track the AWS profile so refresh_setting_controls can detect a profile switch
         # and re-derive the farm/queue selection from the new profile (clearing a stale

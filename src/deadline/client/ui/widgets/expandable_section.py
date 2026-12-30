@@ -8,7 +8,10 @@ Similar to Cloudscape's ExpandableSection component.
 from __future__ import annotations
 
 from qtpy.QtCore import Qt, QSize, Signal  # type: ignore
+from qtpy.QtGui import QIcon  # type: ignore
 from qtpy.QtWidgets import QToolButton, QVBoxLayout, QWidget  # type: ignore
+
+from .._style import SECTION_HEADER_PROPERTY, resource_path
 
 
 class ExpandableSection(QWidget):
@@ -41,11 +44,14 @@ class ExpandableSection(QWidget):
 
         self._header = QToolButton()
         self._header.setStyleSheet("QToolButton { border: none; padding: 0px; }")
+        self._header.setProperty(SECTION_HEADER_PROPERTY, True)
         self._header.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self._header.setIconSize(QSize(7, 7))
+        # A chevron the height of the text, so it lines up with the title.
+        chevron_size = self._header.fontMetrics().height()
+        self._header.setIconSize(QSize(chevron_size, chevron_size))
         self._header.setCheckable(True)
         self._header.setChecked(expanded)
-        self._header.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
+        self._update_chevron()
         if title:
             self.set_title(title)
         self._header.toggled.connect(self._on_toggled)
@@ -81,8 +87,12 @@ class ExpandableSection(QWidget):
     def set_expanded(self, expanded: bool):
         self._header.setChecked(expanded)
 
+    def _update_chevron(self) -> None:
+        name = "chevron_down.svg" if self._header.isChecked() else "chevron_right.svg"
+        self._header.setIcon(QIcon(resource_path(name)))
+
     def _on_toggled(self, checked: bool):
-        self._header.setArrowType(Qt.DownArrow if checked else Qt.RightArrow)
+        self._update_chevron()
         if self._content is not None:
             self._content.setVisible(checked)
         self.toggled.emit(checked)
