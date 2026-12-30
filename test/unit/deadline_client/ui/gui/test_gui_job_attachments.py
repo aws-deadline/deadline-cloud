@@ -455,7 +455,7 @@ class TestMergedInputList:
 
         assert widget.attachments.input_filenames == {file_path}
         assert widget.attachments.input_directories == {dir_path}
-        assert _texts(widget.input_list) == {file_path, dir_path + "/"}
+        assert _texts(widget.input_list) == {file_path, _display_path(dir_path, "directory")}
         assert widget.get_asset_references().input_directories == {dir_path}
 
     def test_add_output_directory(self, qtbot, tmp_path):
@@ -470,7 +470,7 @@ class TestMergedInputList:
 
         assert widget.attachments.output_directories == {dir_path}
         assert widget.attachments.input_directories == set()
-        assert _texts(widget.output_directories) == {dir_path + "/"}
+        assert _texts(widget.output_directories) == {_display_path(dir_path, "directory")}
 
     def test_output_remove_selected(self, qtbot):
         added = AssetReferences(output_directories={"/a/out1", "/a/out2"})
@@ -564,7 +564,7 @@ class TestDeduplication:
         )
         qtbot.addWidget(widget)
 
-        assert _texts(widget.input_list) == {shared_dir + "/"}
+        assert _texts(widget.input_list) == {_display_path(shared_dir, "directory")}
         assert widget.output_directories.count() == 1
 
     def test_dedup_union_still_correct(self, qtbot):
