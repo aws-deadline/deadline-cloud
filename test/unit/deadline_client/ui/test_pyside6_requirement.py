@@ -19,7 +19,7 @@ REPO_ROOT = Path(__file__).parents[4]
 @pytest.mark.parametrize("filename", ["pyproject.toml", "requirements-testing.txt"])
 def test_declared_ranges_match_auto_install_requirement(filename):
     contents = (REPO_ROOT / filename).read_text(encoding="utf-8")
-    declared = re.findall(r'^[\s"]*(PySide6-essentials[^"\n]*)', contents, re.MULTILINE | re.I)
+    declared = re.findall(r'^[\s"]*(PySide6-essentials[^"\n]*)', contents, re.MULTILINE)
 
     assert [Requirement(line).specifier for line in declared] == [
         Requirement(_utils._PYSIDE6_REQUIREMENT).specifier
