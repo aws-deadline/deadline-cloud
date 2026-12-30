@@ -17,7 +17,7 @@ else:
     TranslationKey = str
 
 # Keep in sync with the gui extra in pyproject.toml, which is not readable at runtime.
-_PYSIDE6_REQUIREMENT = "PySide6-essentials >= 6.6,< 6.13"
+_PYSIDE6_REQUIREMENT = "PySide6-essentials >= 6.6,< 6.11"
 
 _LD_LIBRARY_PATH = "LD_LIBRARY_PATH"
 _LD_LIBRARY_PATH_ORIG = "LD_LIBRARY_PATH_ORIG"

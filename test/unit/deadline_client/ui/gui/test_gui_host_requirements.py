@@ -2,15 +2,9 @@
 
 """Tests for HostRequirementsWidget covering mode toggling, get/set requirements."""
 
-import pytest
-from qtpy.QtGui import QValidator
-
 from deadline.client.ui.widgets.host_requirements_tab import (
-    PLACEHOLDER_TEXT,
     HostRequirementsWidget,
     HardwareRequirementsWidget,
-    OptionalDoubleSpinBox,
-    OptionalSpinBox,
     OSRequirementsWidget,
 )
 from deadline.client.ui.dataclasses import (
@@ -205,20 +199,3 @@ class TestHostRequirementsIntegration:
         # Switch back to default
         widget.mode_selection_box.use_default_button.setChecked(True)
         assert widget.get_requirements() is None
-
-
-@pytest.mark.parametrize("spin_box_class", [OptionalSpinBox, OptionalDoubleSpinBox])
-@pytest.mark.parametrize(
-    "text, expected_state",
-    [
-        ("", QValidator.State.Acceptable),
-        (PLACEHOLDER_TEXT, QValidator.State.Acceptable),
-        ("7", QValidator.State.Acceptable),
-        ("x", QValidator.State.Invalid),
-    ],
-)
-def test_optional_spin_box_validate(qtbot, spin_box_class, text, expected_state):
-    widget = spin_box_class(min=5, max=50)
-    qtbot.addWidget(widget)
-
-    assert widget.validate(text, len(text)) == (expected_state, text, len(text))

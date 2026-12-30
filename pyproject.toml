@@ -57,7 +57,8 @@ Source = "https://github.com/aws-deadline/deadline-cloud"
 gui = [
   # Keep in sync with _PYSIDE6_REQUIREMENT in deadline/client/ui/_utils.py
   # and with requirements-testing.txt.
-  "PySide6-essentials >= 6.6,< 6.13",
+  # PySide6 6.11 and later crash Blender 5.0 on Windows.
+  "PySide6-essentials >= 6.6,< 6.11",
 ]
 mcp = [
   # No python_version marker: on 3.9 pip must fail the install (mcp 2.x needs
