@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from logging import getLogger
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 
 from qtpy.QtCore import Qt  # type: ignore
 from .._utils import tr
@@ -1153,12 +1153,12 @@ class OptionalSpinBox(QSpinBox):
         self.setRange(self.no_input_value, MAX_INT_VALUE)
         self.setValue(self.no_input_value)
 
-    def validate(self, input: str, pos: int) -> QValidator.State:
+    def validate(self, input: str, pos: int) -> Tuple[QValidator.State, str, int]:
         """
         Override validate function to treat empty string "" as acceptable.
         """
         if input == "" or input == PLACEHOLDER_TEXT:
-            return QValidator.Acceptable
+            return QValidator.Acceptable, input, pos
         else:
             # Override the range that can be accepted by the validator by actual min/max values.
             validator = QIntValidator()
@@ -1237,12 +1237,12 @@ class OptionalDoubleSpinBox(QDoubleSpinBox):
         self.setValue(self.no_input_value)
         self.setDecimals(decimal)
 
-    def validate(self, input: str, pos: int) -> QValidator.State:
+    def validate(self, input: str, pos: int) -> Tuple[QValidator.State, str, int]:
         """
         Override validate function to treat empty string "" as acceptable.
         """
         if input == "" or input == PLACEHOLDER_TEXT:
-            return QValidator.Acceptable
+            return QValidator.Acceptable, input, pos
         else:
             # Override the range that can be accepted by the validator by actual min/max values.
             validator = QDoubleValidator()

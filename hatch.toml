@@ -33,6 +33,18 @@ pre-install-commands = [
 test = "pytest --xfail-tb --no-cov -vvv --numprocesses=1 {args:test/integ --ignore=test/integ/windows_smb}"
 proxy-test = "sudo -E env PATH=$PATH bash scripts/run_proxy_integ_tests.sh {args:test/integ/cli/}"
 
+# Runs the UI unit tests on the Qt version the installer bundles. The default env
+# resolves to the newest Qt that the gui extra allows.
+[envs.installer-qt]
+python = "3.13"
+features = ["gui"]
+pre-install-commands = [
+  "pip install -r requirements-testing.txt -r requirements-installer.txt",
+]
+
+[envs.installer-qt.scripts]
+test = "pytest --no-cov {args:test/unit/deadline_client/ui}"
+
 [envs.ui]
 features = ["gui"]
 pre-install-commands = [

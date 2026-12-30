@@ -16,6 +16,9 @@ if TYPE_CHECKING:
 else:
     TranslationKey = str
 
+# Keep in sync with the gui extra in pyproject.toml, which is not readable at runtime.
+_PYSIDE6_REQUIREMENT = "PySide6-essentials >= 6.6,< 6.13"
+
 _LD_LIBRARY_PATH = "LD_LIBRARY_PATH"
 _LD_LIBRARY_PATH_ORIG = "LD_LIBRARY_PATH_ORIG"
 
@@ -159,8 +162,6 @@ def gui_context_for_cli(automatically_install_dependencies: bool):
                 click.echo("Unable to continue without GUI, exiting")
                 sys.exit(1)
 
-        # this should match what's in the pyproject.toml
-        pyside6_pypi = "PySide6-essentials >= 6.6,< 6.9"
         if "deadline" in basename(sys.executable).lower():
             # running with a deadline executable, not standard python.
             # So exit the deadline folder into the main deps dir
@@ -177,7 +178,7 @@ def gui_context_for_cli(automatically_install_dependencies: bool):
                 "-m",
                 "pip",
                 "install",
-                pyside6_pypi,
+                _PYSIDE6_REQUIREMENT,
                 "--python-version",
                 runtime_version,
                 "--only-binary=:all:",
@@ -208,7 +209,7 @@ def gui_context_for_cli(automatically_install_dependencies: bool):
             # standard python sys.executable
             # TODO: swap to deadline[gui]==version once published and at the same
             # time consider local editables `pip install .[gui]`
-            subprocess.run([sys.executable, "-m", "pip", "install", pyside6_pypi])
+            subprocess.run([sys.executable, "-m", "pip", "install", _PYSIDE6_REQUIREMENT])
 
     # set QT_API to inform qtpy which dependencies to look for.
     # default to pyside6 and fallback to pyside2.

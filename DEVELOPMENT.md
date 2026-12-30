@@ -210,6 +210,17 @@ hatch run test test/unit/deadline_client/ui/gui/
 
 These tests run automatically in CI as part of the standard unit test suite.
 
+#### Qt versions
+
+The `gui` extra allows a range of PySide6 versions. The standalone installer pins one version in
+`requirements-installer.txt`, and submitters inside a DCC use the Qt that the DCC provides. The
+default environment tests the newest allowed version that supports your Python and platform. To run
+the UI unit tests on the installer's version:
+
+```bash
+hatch run installer-qt:test
+```
+
 ### UI Tests
 
 UI tests are located under the `test/ui` directory of this repository. They launch the real `deadline` GUI commands as a subprocess against an in-process mock Deadline backend and drive the GUI through the OS accessibility tree via [xa11y](https://xa11y.dev/). New UI tests can be added for new dialogs/widgets or to cover regressions in existing GUI behavior. See [test/README.md](./test/README.md) for the full testing layer guide.

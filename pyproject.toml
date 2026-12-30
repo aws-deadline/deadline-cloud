@@ -55,8 +55,9 @@ Source = "https://github.com/aws-deadline/deadline-cloud"
 
 [project.optional-dependencies]
 gui = [
-  # If the version changes, update the version in deadline/client/ui/__init__.py
-  "PySide6-essentials >= 6.6,< 6.11",
+  # Keep in sync with _PYSIDE6_REQUIREMENT in deadline/client/ui/_utils.py
+  # and with requirements-testing.txt.
+  "PySide6-essentials >= 6.6,< 6.13",
 ]
 mcp = [
   # No python_version marker: on 3.9 pip must fail the install (mcp 2.x needs
