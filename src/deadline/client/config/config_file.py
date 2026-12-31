@@ -14,9 +14,9 @@ __all__ = [
     "write_config",
 ]
 
-import getpass
 import os
 import platform
+import sys
 import time
 from configparser import ConfigParser
 from pathlib import Path
@@ -399,50 +399,10 @@ def read_config() -> ConfigParser:
 
 
 def _reset_directory_permissions_windows(directory: Path) -> None:
-    if platform.system() != "Windows":
-        return
-    import win32security
-    import ntsecuritycon
+    if sys.platform == "win32":
+        from ._windows_permissions import reset_directory_permissions
 
-    # We don't want to propagate existing permissions, so create a new DACL
-    dacl = win32security.ACL()
-
-    # On Windows, both SYSTEM and the Administrators group normally
-    # have Full Access to files in the user's home directory.
-    # Use SIDs to represent the Administrators and SYSTEM to
-    # support multi-language operating systems
-    # Administrator(S-1-5-32-544), SYSTEM(S-1-5-18)
-    # https://learn.microsoft.com/en-us/windows/win32/secauthz/well-known-sids
-    system_sid = win32security.ConvertStringSidToSid("S-1-5-18")
-    admin_sid = win32security.ConvertStringSidToSid("S-1-5-32-544")
-
-    username = getpass.getuser()
-    user_sid, _, _ = win32security.LookupAccountName(None, username)
-
-    for sid in [user_sid, admin_sid, system_sid]:
-        dacl.AddAccessAllowedAceEx(
-            win32security.ACL_REVISION,
-            ntsecuritycon.OBJECT_INHERIT_ACE | ntsecuritycon.CONTAINER_INHERIT_ACE,
-            ntsecuritycon.GENERIC_ALL,
-            sid,
-        )
-
-    # Get the security descriptor of the object
-    sd = win32security.GetFileSecurity(
-        str(directory.resolve()), win32security.DACL_SECURITY_INFORMATION
-    )
-
-    # Set the security descriptor's DACL to the newly-created DACL
-    # Arguments:
-    # 1. bDaclPresent = 1: Indicates that the DACL is present in the security descriptor.
-    #    If set to 0, this method ignores the provided DACL and allows access to all principals.
-    # 2. dacl: The discretionary access control list (DACL) to be set in the security descriptor.
-    # 3. bDaclDefaulted = 0: Indicates the DACL was provided and not defaulted.
-    #    If set to 1, indicates the DACL was defaulted, as in the case of permissions inherited from a parent directory.
-    sd.SetSecurityDescriptorDacl(1, dacl, 0)
-    win32security.SetFileSecurity(
-        str(directory.resolve()), win32security.DACL_SECURITY_INFORMATION, sd
-    )
+        reset_directory_permissions(directory)
 
 
 def _replace_with_windows_retry(src: str, dst: Path) -> None:
