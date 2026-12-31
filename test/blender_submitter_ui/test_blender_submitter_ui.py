@@ -277,6 +277,27 @@ def _dump_tree(app):
     sys.stderr.write("--- end tree ---\n")
 
 
+_UNSAVED_CHANGES_DISMISS_NAMES = ("Don't Save", "Dont Save", "Don\u2019t Save", "No")
+
+
+def _dismiss_unsaved_changes_prompt():
+    """Press "Don't Save" on Blender's "Scene has unsaved changes" prompt, if present.
+
+    The prompt may surface under any accessibility app, so every app is checked.
+    Apps that xa11y cannot inspect (for example elevated system dialogs on CI
+    runners, which fail with "Could not open the process token") are skipped.
+    """
+    for a in xa11y.App.list():
+        try:
+            for dismiss_name in _UNSAVED_CHANGES_DISMISS_NAMES:
+                btn = a.locator(f'button[name="{dismiss_name}"]')
+                if btn.exists():
+                    btn.press()
+                    break
+        except xa11y.PlatformError:
+            continue
+
+
 def _screenshot(name: str):
     try:
         path = os.path.join(tempfile.gettempdir(), f"{name}.png")
@@ -336,12 +357,7 @@ class TestBlenderSubmitterUI:
 
             # Blender may show "Scene has unsaved changes" dialog - dismiss it
             time.sleep(1)
-            for a in xa11y.App.list():
-                for dismiss_name in ("Don't Save", "Dont Save", "Don\u2019t Save", "No"):
-                    btn = a.locator(f'button[name="{dismiss_name}"]')
-                    if btn.exists():
-                        btn.press()
-                        break
+            _dismiss_unsaved_changes_prompt()
 
             # Dismiss "Job Submission Confirmation" dialog if it appears
             time.sleep(1)
@@ -446,12 +462,7 @@ class TestBlenderSubmitterUI:
             if len(backend.jobs) >= 1:
                 return
             # Dismiss "Scene has unsaved changes" — may be in any app (Blender native dialog)
-            for a in xa11y.App.list():
-                for dismiss_name in ("Don't Save", "Dont Save", "Don\u2019t Save", "No"):
-                    btn = a.locator(f'button[name="{dismiss_name}"]')
-                    if btn.exists():
-                        btn.press()
-                        break
+            _dismiss_unsaved_changes_prompt()
             for elt in app.locator("static_text").elements():
                 name = (elt.name or "").strip()
                 if name == "Submission complete":
