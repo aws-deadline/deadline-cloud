@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
 """UI tests for ``deadline bundle gui-submit`` — the editable farm/queue
-selectors on the Shared job settings tab.
+selectors in Job Properties.
 
 Drives the real submitter GUI through the accessibility tree (xa11y) against an
 in-process mock backend. Resource selection is configured via the config file the
@@ -43,13 +43,13 @@ def bundle_dir(tmp_path) -> str:
 
 
 class TestSharedJobSettingsResourceSelectors:
-    """The Shared job settings tab exposes editable farm and queue selectors."""
+    """Job Properties exposes editable farm and queue selectors."""
 
     def test_farm_and_queue_labels_present(self, bundle_dir, submitter_env) -> None:
         with SubmitterDialog.open(bundle_dir, env=submitter_env) as app:
             app.wait_farm_resolved()
-            assert app.has_label("Farm"), "Farm selector label missing from the tab"
-            assert app.has_label("Queue"), "Queue selector label missing from the tab"
+            assert app.has_label("Farm"), "Farm selector label missing"
+            assert app.has_label("Queue"), "Queue selector label missing"
 
     def test_configured_farm_and_queue_names_shown(self, bundle_dir, submitter_env) -> None:
         """The combo boxes resolve and display the configured farm/queue names."""

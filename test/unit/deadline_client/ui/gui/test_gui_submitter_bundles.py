@@ -14,6 +14,7 @@ from qtpy.QtGui import QKeyEvent  # type: ignore[attr-defined]
 from qtpy.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QProgressBar, QWidget
 
 from deadline.client.ui.dataclasses import JobBundleSettings
+from deadline.client.ui.widgets.expandable_section import ExpandableSection
 from deadline.client.ui.dialogs.submit_job_to_deadline_dialog import (
     SubmitJobToDeadlineDialog,
 )
@@ -65,7 +66,15 @@ def mock_auth_status(fresh_deadline_config):
         yield mock_instance
 
 
-def _create_dialog(qtbot, mock_auth_status, *, name, bundle_dir, callback=None):
+def _create_dialog(
+    qtbot,
+    mock_auth_status,
+    *,
+    name,
+    bundle_dir,
+    callback=None,
+    job_setup_widget_type=MockJobSettingsWidget,
+):
     """Helper to create a SubmitJobToDeadlineDialog with a given bundle."""
     with (
         patch(
@@ -85,7 +94,7 @@ def _create_dialog(qtbot, mock_auth_status, *, name, bundle_dir, callback=None):
             name=name,
         )
         dialog = SubmitJobToDeadlineDialog(
-            job_setup_widget_type=MockJobSettingsWidget,
+            job_setup_widget_type=job_setup_widget_type,
             initial_job_settings=settings,
             initial_shared_parameter_values={},
             auto_detected_attachments=AssetReferences(),
@@ -114,10 +123,13 @@ class TestGuiSubmitterBundles:
         assert submitter_dialog.isVisible()
         assert submitter_dialog.windowTitle() == "Submit to AWS Deadline Cloud"
 
-        tabs = submitter_dialog.tabs
-        tab_names = [tabs.tabText(i) for i in range(tabs.count())]
-        assert "Shared job settings" in tab_names
-        assert "Job-specific settings" in tab_names
+        # One scrolling page, no tabs. dialog.tabs is only a compatibility stand-in
+        # that holds sections submitters add with addTab.
+        assert submitter_dialog.tabs.count() == 0
+        page = submitter_dialog.page
+        assert page.isAncestorOf(submitter_dialog.shared_job_settings)
+        assert page.isAncestorOf(submitter_dialog.job_settings)
+        assert submitter_dialog.job_settings_box.title() == "Job-specific settings"
 
         props = submitter_dialog.shared_job_settings.shared_job_properties_box
         assert props.sub_name_edit.text() == "Simple UI with Job Attachments"
@@ -136,11 +148,13 @@ class TestGuiSubmitterBundles:
         props = dialog.shared_job_settings.shared_job_properties_box
         assert props.sub_name_edit.text() == "Simple UI - No Job Attachments"
 
-    def test_job_attachments_tab_exists(self, submitter_dialog):
-        """Verify the Job attachments tab is present."""
-        tabs = submitter_dialog.tabs
-        tab_names = [tabs.tabText(i) for i in range(tabs.count())]
-        assert "Job attachments" in tab_names
+    def test_job_attachments_section_collapsed(self, submitter_dialog):
+        """Job attachments is a collapsed section at the bottom of the page."""
+        section = submitter_dialog.job_attachments_tab
+        assert isinstance(section, ExpandableSection)
+        assert submitter_dialog.page.isAncestorOf(section)
+        assert not section.is_expanded()
+        assert section.isAncestorOf(submitter_dialog.job_attachments)
 
     def test_submit_button_disabled_when_api_unavailable(self, submitter_dialog):
         """Verify submit button is disabled when API is not available."""
@@ -157,13 +171,11 @@ class TestGuiSubmitterBundles:
 
     def test_settings_button_exists(self, submitter_dialog):
         """Verify the Settings button is present."""
-        assert submitter_dialog.settings_button.text() == "Settings..."
+        assert submitter_dialog.settings_button.text() == "Workstation settings..."
 
     def test_host_requirements_tab_hidden_by_default(self, submitter_dialog):
         """Verify host requirements tab is not shown by default."""
-        tabs = submitter_dialog.tabs
-        tab_names = [tabs.tabText(i) for i in range(tabs.count())]
-        assert "Host requirements" not in tab_names
+        assert not hasattr(submitter_dialog, "host_requirements_tab")
 
     def test_host_requirements_tab_shown_when_requested(self, qtbot, mock_auth_status):
         """Verify host requirements tab appears when show_host_requirements_tab=True."""
@@ -194,9 +206,13 @@ class TestGuiSubmitterBundles:
             )
             qtbot.addWidget(dialog)
 
-            tabs = dialog.tabs
-            tab_names = [tabs.tabText(i) for i in range(tabs.count())]
-            assert "Host requirements" in tab_names
+            section = dialog.host_requirements_tab
+            assert isinstance(section, ExpandableSection)
+            assert not section.is_expanded()
+            assert section.isAncestorOf(dialog.host_requirements)
+            # Host requirements comes after Job attachments, at the bottom of the page.
+            layout = dialog.page_layout
+            assert layout.indexOf(section) > layout.indexOf(dialog.job_attachments_tab)
 
     def test_enter_key_does_not_close_dialog(self, qtbot, submitter_dialog):
         """Verify pressing Enter/Return doesn't trigger submission."""
@@ -1129,3 +1145,572 @@ steps:
             assert saved["parameterValues"][0]["value"] == [[4], [], [5, 6]]
             (reloaded,) = read_job_bundle_parameters(str(history_dir))
             assert reloaded["value"] == [[4], [], [5, 6]]
+
+
+def _set_screen_width(dialog, width: int) -> None:
+    """Give the dialog a screen of the given width. The offscreen platform's screen is
+    800px wide, which some platforms' fonts make too narrow for an open section."""
+    screen = MagicMock()
+    screen.availableGeometry.return_value.width.return_value = width
+    dialog.screen = lambda: screen
+
+
+class TestSinglePageLayout:
+    """The submitter is one scrolling page with collapsed sections at the bottom."""
+
+    def test_farm_and_queue_are_rows_below_initial_state(self, submitter_dialog):
+        props = submitter_dialog.shared_job_settings.shared_job_properties_box
+        cloud = submitter_dialog.shared_job_settings.deadline_cloud_settings_box
+
+        def row_of(widget):
+            row, _role = props.layout.getWidgetPosition(widget)
+            return row
+
+        initial_state_row = row_of(props.initial_status_box_label)
+        assert row_of(cloud.farm_box_label) == initial_state_row + 1
+        assert row_of(cloud.queue_box_label) == initial_state_row + 2
+        # The old "Job submission settings" box no longer shows.
+        assert cloud.isHidden()
+
+    def test_job_specific_settings_follow_job_properties(self, submitter_dialog):
+        shared = submitter_dialog.shared_job_settings
+        layout = shared.layout()
+        props_index = layout.indexOf(shared.shared_job_properties_box)
+        job_settings_index = layout.indexOf(submitter_dialog.job_settings_box)
+        queue_params_index = layout.indexOf(shared.queue_parameters_box)
+        assert props_index < job_settings_index < queue_params_index
+
+    def test_page_scrolls_sideways_only_when_needed(self, submitter_dialog):
+        assert (
+            submitter_dialog.page_scroll.horizontalScrollBarPolicy()
+            == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+
+    def test_width_fits_a_section_that_grows_while_open(self, qtbot, submitter_dialog):
+        """A layout change inside the page, not only opening a section, refits the width."""
+        from qtpy.QtWidgets import QVBoxLayout
+
+        _set_screen_width(submitter_dialog, 4000)
+        submitter_dialog.resize(420, submitter_dialog.height())
+        extra = QWidget()
+        extra.setMinimumWidth(900)
+        QVBoxLayout(submitter_dialog.job_settings).addWidget(extra)
+        qtbot.waitUntil(lambda: submitter_dialog.minimumWidth() >= 900)
+
+    def test_expanding_a_wide_section_widens_the_dialog(self, qtbot, submitter_dialog):
+        _set_screen_width(submitter_dialog, 4000)
+        submitter_dialog.resize(420, submitter_dialog.height())
+        submitter_dialog.job_attachments_tab.set_expanded(True)
+        qtbot.waitUntil(
+            lambda: submitter_dialog.width() >= submitter_dialog.page.minimumSizeHint().width()
+        )
+
+    def test_collapsing_does_not_resize(self, submitter_dialog):
+        submitter_dialog.job_attachments_tab.set_expanded(True)
+        QApplication.processEvents()
+        width = submitter_dialog.width()
+        submitter_dialog.job_attachments_tab.set_expanded(False)
+        QApplication.processEvents()
+        assert submitter_dialog.width() == width
+
+
+class TestFlattenGroupBoxes:
+    """Group boxes inside a collapsed section draw without their own frames."""
+
+    def _content(self, qtbot):
+        from qtpy.QtWidgets import QGroupBox, QVBoxLayout
+
+        content = QWidget()
+        qtbot.addWidget(content)
+        layout = QVBoxLayout(content)
+        titled = QGroupBox("Titled")
+        QVBoxLayout(titled).setContentsMargins(9, 9, 9, 9)
+        untitled = QGroupBox()
+        QVBoxLayout(untitled).setContentsMargins(9, 9, 9, 9)
+        layout.addWidget(titled)
+        layout.addWidget(untitled)
+        return content, titled, untitled
+
+    def test_boxes_go_flat_without_margins(self, qtbot):
+        from deadline.client.ui._style import flatten_group_boxes
+
+        content, titled, untitled = self._content(qtbot)
+        flatten_group_boxes(content)
+
+        for box in (titled, untitled):
+            assert box.isFlat()
+            margins = box.layout().contentsMargins()
+            assert (margins.left(), margins.top(), margins.right()) == (0, 0, 0)
+        assert titled.property("deadlineFrameless") == "titled"
+        assert untitled.property("deadlineFrameless") == "untitled"
+
+    def test_boxes_added_later_keep_their_frame(self, qtbot):
+        """A custom host requirement card, added after flattening, still draws as a card."""
+        from qtpy.QtWidgets import QGroupBox, QVBoxLayout
+
+        from deadline.client.ui._style import flatten_group_boxes
+
+        content, titled, _untitled = self._content(qtbot)
+        flatten_group_boxes(content)
+        card = QGroupBox("Card")
+        QVBoxLayout(card)
+        titled.layout().addWidget(card)
+        assert card.property("deadlineFrameless") is None
+
+    def test_handles_widgets_that_shadow_layout(self, qtbot):
+        """Some widgets assign self.layout = QVBoxLayout(self), hiding QWidget.layout()."""
+        from qtpy.QtWidgets import QGroupBox, QVBoxLayout
+
+        from deadline.client.ui._style import flatten_group_boxes
+
+        class ShadowingBox(QGroupBox):
+            def __init__(self):
+                super().__init__("")
+                self.layout = QVBoxLayout(self)  # type: ignore[method-assign, assignment]
+
+        content = QWidget()
+        qtbot.addWidget(content)
+        box = ShadowingBox()
+        QVBoxLayout(content).addWidget(box)
+        flatten_group_boxes(content)
+        box_layout = QWidget.layout(box)
+        assert box_layout is not None
+        assert box_layout.contentsMargins().left() == 0
+
+
+class TestStyle:
+    """One style sheet and a few spacing constants keep the page consistent."""
+
+    def test_dialog_sets_the_style_sheet(self, submitter_dialog):
+        from deadline.client.ui._style import style_sheet
+
+        assert submitter_dialog.styleSheet() == style_sheet(
+            submitter_dialog.font(), submitter_dialog.palette()
+        )
+
+    @staticmethod
+    def _palette(window, text):
+        from qtpy.QtGui import QColor, QPalette
+
+        palette = QPalette()
+        palette.setColor(QPalette.ColorRole.Window, QColor(window))
+        palette.setColor(QPalette.ColorRole.WindowText, QColor(text))
+        return palette
+
+    def test_boxes_are_shaded_from_the_palette(self, submitter_dialog):
+        """Boxes get a fill a little toward the text color, like native group boxes."""
+        from deadline.client.ui._style import style_sheet
+
+        font = submitter_dialog.font()
+        dark = style_sheet(font, self._palette("#1e1e1e", "#ffffff"))
+        light = style_sheet(font, self._palette("#ececec", "#000000"))
+        assert "background: rgb(41, 41, 41);" in dark
+        assert "background: rgb(224, 224, 224);" in light
+        assert "palette(mid)" not in dark
+
+    def test_flat_boxes_are_not_shaded_twice(self, submitter_dialog):
+        import re
+
+        sheet = submitter_dialog.styleSheet()
+        for kind in ("titled", "untitled"):
+            pattern = r'deadlineFrameless="' + kind + r'"\] \{([^}]*)\}'
+            rule = re.search(pattern, sheet)
+            assert rule is not None
+            assert "background: transparent;" in rule.group(1)
+
+    def test_subheadings_are_muted_like_captions(self, submitter_dialog):
+        """Subheadings rank below section titles by color; semibold renders as bold on macOS."""
+        import re
+
+        sheet = submitter_dialog.styleSheet()
+        muted = re.search(r'QLabel\[deadlineMuted="true"\] \{ color: ([^;]+);', sheet)
+        subheading = re.search(r'deadlineFrameless="titled"\] \{([^}]*)\}', sheet)
+        assert muted is not None and subheading is not None
+        assert f"color: {muted.group(1)};" in subheading.group(1)
+
+    def test_section_headers_are_drawn_by_the_style_sheet(self, qtbot):
+        """A background makes the style sheet draw the header, so macOS doesn't dim its title."""
+        from deadline.client.ui.widgets.expandable_section import ExpandableSection
+
+        section = ExpandableSection("Title")
+        qtbot.addWidget(section)
+        assert "background: transparent;" in section._header.styleSheet()
+        section.set_header_style("color: red;")
+        assert "background: transparent;" in section._header.styleSheet()
+        assert "color: red;" in section._header.styleSheet()
+
+    def test_a_callers_style_sheet_is_kept(self, submitter_dialog):
+        """An integration that themes the dialog keeps its sheet across font changes."""
+        submitter_dialog.setStyleSheet("QLabel { color: red; }")
+        font = submitter_dialog.font()
+        font.setPointSizeF(font.pointSizeF() + 4)
+        submitter_dialog.setFont(font)
+        QApplication.processEvents()
+        assert submitter_dialog.styleSheet() == "QLabel { color: red; }"
+
+    def test_style_sheet_follows_a_theme_change(self, submitter_dialog):
+        from deadline.client.ui._style import style_sheet
+
+        before = submitter_dialog.styleSheet()
+        original = QApplication.palette()
+        # A theme switch, such as the OS going dark, changes the application palette.
+        QApplication.setPalette(self._palette("#1e1e1e", "#ffffff"))
+        try:
+            QApplication.processEvents()
+            after = submitter_dialog.styleSheet()
+            assert after != before
+            assert after == style_sheet(submitter_dialog.font(), submitter_dialog.palette())
+        finally:
+            QApplication.setPalette(original)
+
+    def test_forms_use_the_standard_spacing(self, submitter_dialog):
+        from deadline.client.ui._style import SPACING
+
+        props = submitter_dialog.shared_job_settings.shared_job_properties_box
+        assert props.layout.verticalSpacing() == SPACING
+        assert props.layout.horizontalSpacing() == SPACING
+
+    def test_sections_use_one_box_for_their_content(self, submitter_dialog):
+        from qtpy.QtWidgets import QGroupBox
+
+        from deadline.client.ui._style import CONTAINER_PROPERTY
+
+        container = submitter_dialog.job_attachments_tab._content
+        assert isinstance(container, QGroupBox)
+        assert container.property(CONTAINER_PROPERTY) is True
+        assert container.title() == ""
+
+
+class TestJobSettingsPlaceholder:
+    """Job-specific settings show a placeholder when the submitter has none."""
+
+    def test_placeholder_shown_without_settings(self, submitter_dialog):
+        # MockJobSettingsWidget has no input controls.
+        placeholder = submitter_dialog.job_settings_placeholder
+        assert placeholder.isVisibleTo(submitter_dialog)
+        assert placeholder.text() == "This job has no job-specific settings."
+
+    def test_placeholder_is_centered_in_its_box(self, submitter_dialog):
+        """The collapsed job settings widget leaves no gap above the placeholder."""
+        box = submitter_dialog.job_settings_box
+        box.layout().activate()
+        placeholder = submitter_dialog.job_settings_placeholder.geometry()
+        content = box.contentsRect()
+        assert placeholder.top() - content.top() == content.bottom() - placeholder.bottom()
+
+    def test_placeholder_hidden_once_settings_appear(self, qtbot, submitter_dialog):
+        """Adding a control later (like a newly loaded bundle's parameters) hides it."""
+        from qtpy.QtWidgets import QLineEdit, QVBoxLayout
+
+        QVBoxLayout(submitter_dialog.job_settings).addWidget(QLineEdit())
+        qtbot.waitUntil(
+            lambda: not submitter_dialog.job_settings_placeholder.isVisibleTo(submitter_dialog)
+        )
+
+    def test_placeholder_hidden_for_widget_with_settings(self, qtbot, mock_auth_status):
+        from qtpy.QtWidgets import QLineEdit, QVBoxLayout
+
+        class WithSettings(MockJobSettingsWidget):
+            def __init__(self, initial_settings=None, parent=None):
+                super().__init__(initial_settings, parent)
+                QVBoxLayout(self).addWidget(QLineEdit())
+
+        with (
+            patch(
+                "deadline.client.ui.widgets.deadline_authentication_status_widget"
+                ".DeadlineAuthenticationStatus.getInstance",
+                return_value=mock_auth_status,
+            ),
+            patch(
+                "deadline.client.ui.dialogs.submit_job_to_deadline_dialog"
+                ".DeadlineAuthenticationStatus.getInstance",
+                return_value=mock_auth_status,
+            ),
+        ):
+            dialog = SubmitJobToDeadlineDialog(
+                job_setup_widget_type=WithSettings,
+                initial_job_settings=JobBundleSettings(
+                    input_job_bundle_dir=SIMPLE_UI_WITH_JA, name="Test"
+                ),
+                initial_shared_parameter_values={},
+                auto_detected_attachments=AssetReferences(),
+                attachments=AssetReferences(),
+                on_create_job_bundle_callback=MagicMock(),
+            )
+            qtbot.addWidget(dialog)
+            assert not dialog.job_settings_placeholder.isVisibleTo(dialog)
+
+
+class TestSubmitterAddedSections:
+    """Submitters can add their own sections, including through the old tabs API."""
+
+    def test_add_section_goes_last_above_the_stretch(self, submitter_dialog):
+        from qtpy.QtWidgets import QSpacerItem
+
+        extra = QLabel("extra settings")
+        section = submitter_dialog.add_section("Renderer export", extra)
+        layout = submitter_dialog.page_layout
+        assert not section.is_expanded()
+        assert layout.indexOf(section) == layout.count() - 2
+        assert isinstance(layout.itemAt(layout.count() - 1), QSpacerItem)
+        assert section.isAncestorOf(extra)
+
+    def test_tabs_add_tab_adds_a_collapsed_section(self, submitter_dialog):
+        """Submitters that called dialog.tabs.addTab(widget, label) keep their settings."""
+        assert hasattr(submitter_dialog, "tabs")
+        widget = QLabel("V-Ray settings")
+        index = submitter_dialog.tabs.addTab(widget, "V-Ray Export")
+
+        tabs = submitter_dialog.tabs
+        assert tabs.count() == 1
+        assert tabs.tabText(index) == "V-Ray Export"
+        assert tabs.widget(index) is widget
+        assert tabs.indexOf(widget) == index
+        assert submitter_dialog.page.isAncestorOf(widget)
+
+        section = submitter_dialog.page_layout.itemAt(
+            submitter_dialog.page_layout.count() - 2
+        ).widget()
+        assert isinstance(section, ExpandableSection)
+        assert not section.is_expanded()
+        tabs.setCurrentWidget(widget)
+        assert section.is_expanded()
+
+
+class TestReviewFollowUps:
+    def test_farm_and_queue_ignore_unfocused_wheel(self, submitter_dialog):
+        cloud = submitter_dialog.shared_job_settings.deadline_cloud_settings_box
+        for combo in (cloud.farm_box.box, cloud.queue_box.box):
+            assert combo.focusPolicy() == Qt.FocusPolicy.StrongFocus
+            combo.addItem("A", "a")
+            combo.addItem("B", "b")
+            combo.setCurrentIndex(0)
+            combo.clearFocus()
+            from qtpy.QtCore import QPoint, QPointF
+            from qtpy.QtGui import QWheelEvent
+
+            event = QWheelEvent(
+                QPointF(5, 5),
+                QPointF(combo.mapToGlobal(QPoint(5, 5))),
+                QPoint(0, 0),
+                QPoint(0, -120),
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+                Qt.ScrollPhase.NoScrollPhase,
+                False,
+            )
+            QApplication.sendEvent(combo, event)
+            assert combo.currentIndex() == 0
+
+    def test_label_only_job_settings_are_not_replaced_by_placeholder(self, qtbot, mock_auth_status):
+        from qtpy.QtWidgets import QVBoxLayout
+
+        class ReadOnly(MockJobSettingsWidget):
+            def __init__(self, initial_settings=None, parent=None):
+                super().__init__(initial_settings, parent)
+                QVBoxLayout(self).addWidget(QLabel("Scene: /shots/010.ma"))
+
+        with (
+            patch(
+                "deadline.client.ui.widgets.deadline_authentication_status_widget"
+                ".DeadlineAuthenticationStatus.getInstance",
+                return_value=mock_auth_status,
+            ),
+            patch(
+                "deadline.client.ui.dialogs.submit_job_to_deadline_dialog"
+                ".DeadlineAuthenticationStatus.getInstance",
+                return_value=mock_auth_status,
+            ),
+        ):
+            dialog = SubmitJobToDeadlineDialog(
+                job_setup_widget_type=ReadOnly,
+                initial_job_settings=JobBundleSettings(
+                    input_job_bundle_dir=SIMPLE_UI_WITH_JA, name="Test"
+                ),
+                initial_shared_parameter_values={},
+                auto_detected_attachments=AssetReferences(),
+                attachments=AssetReferences(),
+                on_create_job_bundle_callback=MagicMock(),
+            )
+            qtbot.addWidget(dialog)
+            assert not dialog.job_settings_placeholder.isVisibleTo(dialog)
+
+    def test_minimum_width_tracks_open_sections(self, qtbot, submitter_dialog):
+        """The dialog can't be shrunk below what an open section needs, then relaxes."""
+        _set_screen_width(submitter_dialog, 4000)
+        section = submitter_dialog.job_attachments_tab
+        section.set_expanded(True)
+        # The page can take several layout passes to settle (it does on Windows), so
+        # wait for the dialog to catch up rather than for its first fit.
+        qtbot.waitUntil(
+            lambda: (
+                submitter_dialog.minimumWidth()
+                >= submitter_dialog.page.minimumSizeHint().width()
+                > 400
+            )
+        )
+        page_min = submitter_dialog.page.minimumSizeHint().width()
+        submitter_dialog.resize(300, submitter_dialog.height())
+        assert submitter_dialog.width() >= page_min
+
+        section.set_expanded(False)
+        qtbot.waitUntil(lambda: submitter_dialog.minimumWidth() < page_min)
+
+    def test_too_narrow_screen_scrolls_sideways_instead(self, qtbot, submitter_dialog):
+        """When the screen can't fit an open section, the page scrolls rather than clipping."""
+        _set_screen_width(submitter_dialog, 300)
+        submitter_dialog.job_attachments_tab.set_expanded(True)
+        qtbot.waitUntil(lambda: submitter_dialog.page.minimumSizeHint().width() > 400)
+        qtbot.wait(50)
+        assert submitter_dialog.minimumWidth() == 400
+        assert (
+            submitter_dialog.page_scroll.horizontalScrollBarPolicy()
+            == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+
+    def test_tabs_compat_makes_no_reference_cycle(self):
+        """With the cyclic collector off, the dialog is still freed once unreferenced."""
+        import gc
+        import weakref
+
+        from deadline.client.ui.dialogs.submit_job_to_deadline_dialog import _TabsCompat
+
+        class Dialog:
+            def add_section(self, label, widget):
+                return MagicMock()
+
+        dialog = Dialog()
+        dialog.tabs = _TabsCompat(dialog)  # type: ignore[attr-defined, arg-type]
+        ref = weakref.ref(dialog)
+        gc.disable()
+        try:
+            del dialog
+            assert ref() is None
+        finally:
+            gc.enable()
+
+    def test_tabs_text_of_a_missing_tab_is_empty(self, submitter_dialog):
+        """Like QTabWidget.tabText, an index with no tab gives an empty string."""
+        submitter_dialog.tabs.addTab(QLabel("extra"), "Extra")
+        assert submitter_dialog.tabs.tabText(1) == ""
+        assert submitter_dialog.tabs.tabText(-1) == ""
+
+    def test_tabs_exist_while_the_job_settings_are_built(self, qtbot, mock_auth_status):
+        """A job settings widget can add a tab to its parent dialog from its constructor."""
+
+        class AddsATab(MockJobSettingsWidget):
+            def __init__(self, initial_settings=None, parent=None):
+                super().__init__(initial_settings, parent)
+                parent.tabs.addTab(QLabel("Render passes"), "Passes")
+
+        dialog = _create_dialog(
+            qtbot,
+            mock_auth_status,
+            name="Simple UI with Job Attachments",
+            bundle_dir=SIMPLE_UI_WITH_JA,
+            job_setup_widget_type=AddsATab,
+        )
+        assert dialog.tabs.tabText(0) == "Passes"
+        assert dialog.page.isAncestorOf(dialog.tabs.widget(0))
+
+    def test_a_pending_width_fit_is_dropped_with_the_dialog(self, mock_auth_status):
+        """Deleting the dialog before the event loop runs doesn't run the fit on a dead page."""
+        from qtpy import shiboken  # type: ignore[attr-defined]
+
+        # Not registered with qtbot, which would try to close the deleted dialog.
+        dialog = _create_dialog(
+            MagicMock(),
+            mock_auth_status,
+            name="Simple UI with Job Attachments",
+            bundle_dir=SIMPLE_UI_WITH_JA,
+        )
+        dialog._schedule_fit_width_to_page()
+        assert dialog._fit_width_timer.isActive()
+        shiboken.delete(dialog)
+        # pytest-qt fails the test if the fit raises from inside the event loop.
+        QApplication.processEvents()
+
+    def test_tabs_set_current_widget_opens_a_built_in_section(self, submitter_dialog):
+        section = submitter_dialog.job_attachments_tab
+        assert not section.is_expanded()
+        submitter_dialog.tabs.setCurrentWidget(section)
+        assert section.is_expanded()
+
+    def test_shared_parameter_change_handled_once(self, submitter_dialog):
+        submitter_dialog.job_settings.set_parameter_value = MagicMock()
+        submitter_dialog.shared_job_settings.parameter_changed.emit({"name": "X", "value": 1})
+        submitter_dialog.job_settings.set_parameter_value.assert_called_once()
+
+
+class TestJobSettingsGroupBoxes:
+    def test_group_boxes_in_job_settings_are_flat(self, qtbot, submitter_dialog):
+        """The section's box frames the settings, so boxes inside, even later ones, are flat."""
+        from qtpy.QtWidgets import QGroupBox, QVBoxLayout
+
+        group = QGroupBox("Render settings")
+        QVBoxLayout(group)
+        QVBoxLayout(submitter_dialog.job_settings).addWidget(group)
+        qtbot.waitUntil(lambda: group.property("deadlineFrameless") == "titled")
+        assert group.isFlat()
+
+
+class TestPixelSizedFonts:
+    """Host applications sometimes size their fonts in pixels."""
+
+    def test_caption_shrinks_a_pixel_sized_font(self, qtbot):
+        from qtpy.QtGui import QFont
+
+        from deadline.client.ui._style import caption
+
+        parent = QWidget()
+        qtbot.addWidget(parent)
+        font = QFont()
+        font.setPixelSize(20)
+        parent.setFont(font)
+        label = caption("Low", parent)
+        assert 0 < label.font().pixelSize() < 20
+
+    def test_style_sheet_uses_pixels_for_a_pixel_sized_font(self):
+        from qtpy.QtGui import QFont
+
+        from deadline.client.ui._style import style_sheet
+
+        font = QFont()
+        font.setPixelSize(20)
+        qss = style_sheet(font, QApplication.palette())
+        assert "font-size: 20px;" in qss
+        assert "-1" not in qss
+
+
+class TestFlattenRepolishes:
+    def test_box_shown_before_flattening_loses_its_frame_margin(self, qtbot):
+        """A box already polished picks up the flat style when flattened later."""
+        from qtpy.QtWidgets import QGroupBox, QLineEdit, QVBoxLayout
+
+        from deadline.client.ui._style import flatten_group_boxes, style_sheet
+
+        content = QWidget()
+        qtbot.addWidget(content)
+        content.setStyleSheet(style_sheet(content.font(), content.palette()))
+        box = QGroupBox()
+        QVBoxLayout(box).addWidget(QLineEdit())
+        QVBoxLayout(content).addWidget(box)
+        content.show()
+        framed_top = box.contentsRect().top()
+        flatten_group_boxes(content)
+        assert box.contentsRect().top() < framed_top
+
+
+class TestMutedText:
+    def test_captions_and_placeholder_are_muted_by_the_style_sheet(self, submitter_dialog):
+        """Muted text follows theme changes because the style sheet, not a copied palette, colors it."""
+        from deadline.client.ui._style import MUTED_PROPERTY
+
+        props = submitter_dialog.shared_job_settings.shared_job_properties_box
+        for label in (
+            props.priority_low_label,
+            props.priority_high_label,
+            submitter_dialog.job_settings_placeholder,
+        ):
+            assert label.property(MUTED_PROPERTY) is True
+        assert f'QLabel[{MUTED_PROPERTY}="true"]' in submitter_dialog.styleSheet()

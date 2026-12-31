@@ -5,7 +5,7 @@ __all__ = ["DirectoryPickerWidget", "InputFilePickerWidget", "OutputFilePickerWi
 import os
 from typing import Any, Optional
 
-from qtpy.QtCore import Signal
+from qtpy.QtCore import Qt, Signal
 from qtpy.QtWidgets import (  # pylint: disable=import-error; type: ignore
     QFileDialog,
     QHBoxLayout,
@@ -49,6 +49,15 @@ def _normalize_path_text(path: str, *, collapse_user_dir: bool = False) -> str:
     return path
 
 
+def _browse_button(text: str, edit: QLineEdit) -> QPushButton:
+    """A narrow button as tall as the edit it browses for."""
+    button = QPushButton(text)
+    # Some styles (macOS) pad push buttons for layout; take only the drawn size.
+    button.setAttribute(Qt.WA_LayoutUsesWidgetRect)
+    button.setFixedSize(30, edit.sizeHint().height())
+    return button
+
+
 class _FileWidget(QWidget):
     # Emitted when the file changes
     path_changed = Signal(str)
@@ -76,8 +85,7 @@ class _FileWidget(QWidget):
         layout = QHBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.filename_edit)
-        self.choose_file_button = QPushButton(tr("..."))
-        self.choose_file_button.setFixedSize(30, 22)
+        self.choose_file_button = _browse_button(tr("..."), self.filename_edit)
         layout.addWidget(self.choose_file_button)
         self.filename_edit.editingFinished.connect(self.on_filename_edited)
         self.choose_file_button.clicked.connect(self.on_choose_file)
@@ -262,8 +270,7 @@ class DirectoryPickerWidget(QWidget):
         layout = QHBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.directory_edit)
-        self.choose_directory_button = QPushButton("...")
-        self.choose_directory_button.setFixedSize(30, 22)
+        self.choose_directory_button = _browse_button("...", self.directory_edit)
         layout.addWidget(self.choose_directory_button)
         self.directory_edit.editingFinished.connect(self.on_directory_edited)
         self.choose_directory_button.clicked.connect(self.on_choose_directory)

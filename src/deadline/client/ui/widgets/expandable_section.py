@@ -8,7 +8,14 @@ Similar to Cloudscape's ExpandableSection component.
 from __future__ import annotations
 
 from qtpy.QtCore import Qt, QSize, Signal  # type: ignore
+from qtpy.QtGui import QIcon  # type: ignore
 from qtpy.QtWidgets import QToolButton, QVBoxLayout, QWidget  # type: ignore
+
+from .._style import SECTION_HEADER_PROPERTY, resource_path
+
+# With a background set, the style sheet draws the button itself; the macOS style
+# would draw the title at reduced opacity, dimmer than the labels around it.
+_HEADER_RULES = "border: none; padding: 0px; background: transparent;"
 
 
 class ExpandableSection(QWidget):
@@ -40,14 +47,17 @@ class ExpandableSection(QWidget):
         self._disable_content_paddings = disable_content_paddings
 
         self._header = QToolButton()
-        self._header.setStyleSheet("QToolButton { border: none; padding: 0px; }")
+        self._header.setStyleSheet(f"QToolButton {{ {_HEADER_RULES} }}")
+        self._header.setProperty(SECTION_HEADER_PROPERTY, True)
         self._header.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self._header.setIconSize(QSize(7, 7))
+        # A chevron the height of the text, so it lines up with the title.
+        chevron_size = self._header.fontMetrics().height()
+        self._header.setIconSize(QSize(chevron_size, chevron_size))
         self._header.setCheckable(True)
         self._header.setChecked(expanded)
-        self._header.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
+        self._update_chevron()
         if title:
-            self._header.setText(f" {title}")
+            self.set_title(title)
         self._header.toggled.connect(self._on_toggled)
         self._layout.addWidget(self._header)
 
@@ -55,11 +65,14 @@ class ExpandableSection(QWidget):
 
     def set_title(self, title: str):
         """Update the section header text."""
+        # The leading space separates the text from the arrow; the accessible name
+        # is the title alone so assistive tech and UI tests see the plain title.
         self._header.setText(f" {title}")
+        self._header.setAccessibleName(title)
 
     def set_header_style(self, qss: str):
         """Set custom stylesheet on the header button."""
-        self._header.setStyleSheet(f"QToolButton {{ border: none; padding: 0px; {qss} }}")
+        self._header.setStyleSheet(f"QToolButton {{ {_HEADER_RULES} {qss} }}")
 
     def set_content(self, widget: QWidget):
         """Set the content widget that will be shown/hidden."""
@@ -78,8 +91,12 @@ class ExpandableSection(QWidget):
     def set_expanded(self, expanded: bool):
         self._header.setChecked(expanded)
 
+    def _update_chevron(self) -> None:
+        name = "chevron_down.svg" if self._header.isChecked() else "chevron_right.svg"
+        self._header.setIcon(QIcon(resource_path(name)))
+
     def _on_toggled(self, checked: bool):
-        self._header.setArrowType(Qt.DownArrow if checked else Qt.RightArrow)
+        self._update_chevron()
         if self._content is not None:
             self._content.setVisible(checked)
         self.toggled.emit(checked)

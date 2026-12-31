@@ -2,7 +2,13 @@
 
 """Tests for HostRequirementsWidget covering mode toggling, get/set requirements."""
 
+from qtpy.QtCore import QPoint
+from qtpy.QtWidgets import QStyle, QStyleOptionButton
+
 from deadline.client.ui.widgets.host_requirements_tab import (
+    CustomAmountWidget,
+    CustomAttributeWidget,
+    CustomCapabilityWidget,
     HostRequirementsWidget,
     HardwareRequirementsWidget,
     OSRequirementsWidget,
@@ -199,3 +205,67 @@ class TestHostRequirementsIntegration:
         # Switch back to default
         widget.mode_selection_box.use_default_button.setChecked(True)
         assert widget.get_requirements() is None
+
+
+class TestHostRequirementsLayout:
+    def test_os_and_hardware_fields_line_up(self, qtbot):
+        widget = HostRequirementsWidget()
+        qtbot.addWidget(widget)
+        rows: list = [widget.os_requirements_box.os_row, widget.os_requirements_box.cpu_row]
+        rows += widget.hardware_requirements_box.rows
+        widths = {row.label.minimumWidth() for row in rows}
+        (width,) = widths
+        assert width == max(row.label.sizeHint().width() for row in rows)
+
+    def test_labels_fit_a_larger_dialog_font(self, qtbot):
+        """The dialog's font, inherited once the widget is added, can be larger than the app's."""
+        from qtpy.QtWidgets import QVBoxLayout, QWidget
+
+        dialog = QWidget()
+        qtbot.addWidget(dialog)
+        font = dialog.font()
+        font.setPointSizeF(font.pointSizeF() * 1.4)
+        dialog.setFont(font)
+        widget = HostRequirementsWidget()
+        QVBoxLayout(dialog).addWidget(widget)
+        rows: list = [widget.os_requirements_box.os_row, widget.os_requirements_box.cpu_row]
+        rows += widget.hardware_requirements_box.rows
+        for row in rows:
+            assert row.label.minimumWidth() >= row.label.sizeHint().width()
+
+    def test_optional_tip_lines_up_with_radio_text(self, qtbot):
+        widget = HostRequirementsWidget()
+        qtbot.addWidget(widget)
+        widget.show()
+        box = widget.mode_selection_box
+        radio = box.use_custom_button
+        option = QStyleOptionButton()
+        radio.initStyleOption(option)
+        text = radio.style().subElementRect(QStyle.SubElement.SE_RadioButtonContents, option, radio)
+        tip = box.custom_button_tip_text
+        assert tip.mapTo(box, QPoint(0, 0)).x() == radio.mapTo(box, text.topLeft()).x()
+
+    def test_custom_cards_take_the_list_width(self, qtbot):
+        widget = HostRequirementsWidget()
+        qtbot.addWidget(widget)
+        custom = widget.custom_requirements_box
+        custom.add_amount_button.click()
+        custom.add_attr_button.click()
+        for i in range(custom.list_widget.count()):
+            assert custom.list_widget.item(i).sizeHint().width() == 0
+            card = custom.list_widget.itemWidget(custom.list_widget.item(i))
+            assert isinstance(card, CustomCapabilityWidget)
+            assert card.delete_button.text() == "Remove"
+            assert isinstance(card, (CustomAmountWidget, CustomAttributeWidget))
+            assert card.name_label.text() == "Name"
+
+    def test_more_info_click_shows_the_tip(self, qtbot):
+        from unittest.mock import patch
+
+        widget = HostRequirementsWidget()
+        qtbot.addWidget(widget)
+        info = widget.custom_requirements_box.info
+        with patch("deadline.client.ui.widgets.host_requirements_tab.QToolTip.showText") as show:
+            info.linkActivated.emit("#")
+        show.assert_called_once()
+        assert show.call_args[0][1] == info.toolTip()

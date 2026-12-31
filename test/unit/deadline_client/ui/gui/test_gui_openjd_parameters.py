@@ -558,6 +558,27 @@ class TestOpenJDParametersWidget:
         assert len(groups) == 1
         assert groups[0].title() == "Resolution"
 
+    def test_rebuild_before_deferred_delete_keeps_grouped_controls(self, qtbot):
+        """A second rebuild before Qt deletes the first build's group still shows its controls."""
+        from deadline.client.ui.widgets.openjd_parameters_widget import _JobTemplateGroupLayout
+
+        widget = OpenJDParametersWidget(parameter_definitions=_grouped_params())
+        qtbot.addWidget(widget)
+
+        # No event processing in between, so the old group box is still a child.
+        widget.rebuild_ui(parameter_definitions=_grouped_params())
+
+        layout = widget.layout()
+        assert layout is not None
+        groups_in_layout = [
+            group
+            for group in widget.findChildren(_JobTemplateGroupLayout)  # type: ignore[arg-type]
+            if layout.indexOf(group) >= 0
+        ]
+        assert len(groups_in_layout) == 1
+        for control in widget.controls.values():
+            assert groups_in_layout[0].isAncestorOf(control)
+
     def test_colon_parameters_skipped(self, qtbot):
         """Verify parameters with ':' in name (like deadline:priority) are skipped."""
         params = [
@@ -684,3 +705,47 @@ class TestControlsAreNotInReferenceCycles:
         message = changed.call_args.args[0]
         assert message["name"] == "Value"
         assert message["value"] == expected
+
+
+class TestLayoutDefaults:
+    def test_side_by_side_labels_share_one_width(self, qtbot):
+        """Fields line up whatever their label lengths, across groups too."""
+        params = [
+            _line_edit_param(name="A", default="x"),
+            _line_edit_param(name="A much longer label", default="y"),
+            {**_int_spinbox_param(), "userInterface": {"control": "SPIN_BOX", "groupLabel": "G"}},
+        ]
+        widget = OpenJDParametersWidget(parameter_definitions=params)
+        qtbot.addWidget(widget)
+        widths = {control.label.minimumWidth() for control in widget.controls.values()}
+        (width,) = widths
+        assert width >= widget.controls["A much longer label"].label.sizeHint().width()
+
+    def test_labels_above_their_field_are_not_widened(self, qtbot):
+        params = [_line_edit_param(name="A much longer label"), _multiline_param()]
+        widget = OpenJDParametersWidget(parameter_definitions=params)
+        qtbot.addWidget(widget)
+        assert widget.controls["Notes"].label.minimumWidth() == 0
+
+    def test_loading_message_is_a_muted_caption(self, qtbot):
+        from qtpy.QtWidgets import QLabel
+
+        widget = OpenJDParametersWidget(async_loading_state="Loading...")
+        qtbot.addWidget(widget)
+        label = widget.findChild(QLabel)
+        assert label is not None
+        assert label.text() == "Loading..."
+        assert label.styleSheet() == ""
+        assert label.font().pointSizeF() < QLabel().font().pointSizeF()
+
+    def test_loading_error_is_a_warning_banner(self, qtbot):
+        from qtpy.QtWidgets import QLabel
+
+        widget = OpenJDParametersWidget()
+        qtbot.addWidget(widget)
+        widget.rebuild_ui(async_loading_state="Couldn't load", async_loading_error=True)
+        label = widget.findChild(QLabel)
+        assert label is not None
+        assert label.text() == "Couldn't load"
+        assert "border" in label.styleSheet()
+        assert widget.async_loading_state == "Couldn't load"

@@ -101,6 +101,10 @@ class _DeadlineResourceListComboBoxController(QWidget):
         layout.addWidget(self.refresh_button)
         self.refresh_button.setIcon(QApplication.style().standardIcon(QStyle.SP_BrowserReload))
         self.refresh_button.setFixedSize(QSize(22, 22))
+        # Lay out by the widgets' own rects: the macOS style's extra layout margins
+        # around them would space this row wider than the rows around it.
+        for widget in (self.box, self.refresh_button):
+            widget.setAttribute(Qt.WA_LayoutUsesWidgetRect)
         self.refresh_button.clicked.connect(self.refresh_list)
 
     def _connect_controller_signals(self) -> None:

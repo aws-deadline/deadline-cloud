@@ -43,6 +43,37 @@ SAMPLE_TEMPLATE = {
     ],
 }
 
+# Parameters match the Conda queue environment the Deadline Cloud console creates.
+CONDA_QUEUE_ENVIRONMENT = {
+    "specificationVersion": "environment-2023-09",
+    "parameterDefinitions": [
+        {
+            "name": "CondaPackages",
+            "type": "STRING",
+            "description": "A list of conda packages to install for the job.",
+            "default": "",
+            "userInterface": {
+                "control": "LINE_EDIT",
+                "label": "Conda Packages",
+            },
+        },
+        {
+            "name": "CondaChannels",
+            "type": "STRING",
+            "description": "A list of conda channels to get packages from.",
+            "default": "deadline-cloud",
+            "userInterface": {
+                "control": "LINE_EDIT",
+                "label": "Conda Channels",
+            },
+        },
+    ],
+    "environment": {
+        "name": "Conda",
+        "script": {"actions": {"onEnter": {"command": "echo", "args": ["conda"]}}},
+    },
+}
+
 
 def _seed(backend) -> dict[str, str]:
     farm_id = backend.create_farm(displayName="Demo Farm", description="Mock demo farm")["farmId"]
@@ -57,6 +88,13 @@ def _seed(backend) -> dict[str, str]:
             ("macOS Workstation", "MACOS"),
         ]
     }
+    backend.create_queue_environment(
+        farmId=farm_id,
+        queueId=queue_id,
+        priority=1,
+        templateType="JSON",
+        template=json.dumps(CONDA_QUEUE_ENVIRONMENT),
+    )
     empty_queue_id = backend.create_queue(farmId=farm_id, displayName="Empty Queue")["queueId"]
     return {
         "farm": farm_id,
@@ -162,7 +200,8 @@ def main() -> None:
         "--queue",
         choices=["demo", "empty"],
         default="demo",
-        help="Default queue: 'demo' has storage profiles, 'empty' has none.",
+        help="Default queue: 'demo' has storage profiles and a Conda queue environment, "
+        "'empty' has neither.",
     )
     parser.add_argument("--screenshot", type=Path, help="Save a PNG of the window, then exit.")
     parser.add_argument(

@@ -8,9 +8,10 @@ from qtpy.QtCore import Qt  # type: ignore
 from qtpy.QtWidgets import QRadioButton, QWidget  # type: ignore
 
 
+# No left padding, so the indicator lines up with the fields and labels around it.
 _HOVER_STYLE = """
 QRadioButton {
-    padding: 2px 4px;
+    padding: 2px 4px 2px 0px;
     border-radius: 3px;
 }
 QRadioButton:hover {
